@@ -64,8 +64,10 @@ export function createVillages(root,{region,trailCenter,terrain,riverBankDistanc
   const lens=new T.SphereGeometry(1,10,6);
   const headLens=new T.MeshBasicMaterial({color:0xffedce,toneMapped:false});
   const tailLens=new T.MeshBasicMaterial({color:0xff3024,toneMapped:false});
+  const amberLens=new T.MeshBasicMaterial({color:0xffa625,toneMapped:false});
   function installLamps(car,body,model){
     const fixtures=new T.Group();fixtures.name='Running lights';car.add(fixtures);
+    const hazards=new T.Group();hazards.name='Hazard lights';hazards.visible=false;car.add(hazards);
     const {length,width,height,category}=model;
     const ray=new T.Raycaster();
     // Fit each lens to the actual bodywork, including recessed and sloping noses.
@@ -81,12 +83,15 @@ export function createVillages(root,{region,trailCenter,terrain,riverBankDistanc
       const lamp=new T.Mesh(lens,front?headLens:tailLens);
       lamp.position.set(x,y,z+sign*.035);
       lamp.scale.set(width*.064,.07,.075);fixtures.add(lamp);
+      const indicator=new T.Mesh(lens,amberLens);
+      indicator.position.copy(lamp.position);indicator.position.x+=side*width*.048;
+      indicator.position.z+=sign*.025;indicator.scale.set(.078,.075,.072);hazards.add(indicator);
     }
     const beam=new T.SpotLight(0xffe6b5,0,24,.48,.65,1.25);
     beam.position.set(0,Math.min(1.05,height*.5),-length*.49);
     beam.target.position.set(0,-.22,-length*.5-13);
     fixtures.add(beam,beam.target);
-    return {fixtures,beam};
+    return {fixtures,beam,hazards};
   }
   let active=null,previousTime=null,clock=0;
   function nearest(z){
@@ -104,16 +109,24 @@ export function createVillages(root,{region,trailCenter,terrain,riverBankDistanc
       }
       if(safe){center=candidate;break;}
     }
-    const location={center,key,index,name:names[locale]?.[((index%4)+4)%4]??''};
+    // Extend each approach until the next ford or rice terrace.
+    function extent(sign){
+      for(let d=54;d<=110;d+=4){
+        const z=center+sign*d;
+        if([-4,0,4].some(offset=>riverBankDistance(trailCenter(z)+offset,z)<4 || paddyContains(trailCenter(z)+offset,z,1)))return d-2;
+      }
+      return 110;
+    }
+    const location={center,north:extent(-1),south:extent(1),key,index,name:names[locale]?.[((index%4)+4)%4]??''};
     if(locations.size>=32)locations.delete(locations.keys().next().value);
     locations.set(key,location);return location;
   }
   function reserves(x,z){
     const town=nearest(z),cross=x-trailCenter(z);
-    return Math.abs(z-town.center)<53 && cross> -38 && cross<23;
+    return z>town.center-town.north-4 && z<town.center+town.south+4 && cross> -38 && cross<23;
   }
   function nameAt(z){
-    const town=nearest(z);return Math.abs(z-town.center)<47?town.name:'';
+    const town=nearest(z);return z>town.center-town.north+5 && z<town.center+town.south-5?town.name:'';
   }
   function clear(){
     if(active){
@@ -137,7 +150,7 @@ export function createVillages(root,{region,trailCenter,terrain,riverBankDistanc
         const grain=.96+.045*Math.sin(p.z*13+p.x*5.2);
         for(let j=0;j<=cols;j++){
           const lateral=2*j/cols-1;
-          const endDistance=55-Math.abs(p.z-center);
+          const endDistance=Math.min(p.z-center+town.north,center+town.south-p.z);
           const transition=approach?T.MathUtils.smoothstep(endDistance,0,16):1;
           const actualWidth=width*(approach?.72+.28*transition:1);
           const offset=actualWidth*lateral,x=p.x+side.x*offset,z=p.z+side.z*offset;
@@ -155,22 +168,33 @@ export function createVillages(root,{region,trailCenter,terrain,riverBankDistanc
       }
     }
     const curve=(pairs,loop=false)=>new T.CatmullRomCurve3(pairs.map(([x,z])=>point(x,z)),loop);
-    const main=curve([[0,-55],[0,-40],[0,-20],[0,0],[0,20],[0,40],[0,55]]);
-    const loop=curve([[-1.8,-30],[-1.8,-10],[-1.8,15],[-1.8,33],[-5,40],[-13,41],[-20,36],[-22,27],[-22,0],[-22,-27],[-18,-37],[-10,-41],[-4,-38]],true);
+    const mainPoints=[];
+    for(let z=-town.north;z<town.south;z+=6)mainPoints.push([0,z]);
+    mainPoints.push([0,town.south]);
+    const main=curve(mainPoints);
     const sideStreet=curve([[0,35],[-5,40],[-13,41],[-20,36],[-22,27],[-22,0],[-22,-27],[-18,-37],[-10,-41],[-4,-38],[0,-33]]);
     stripe(main,4.0,alpine?0x827768:0x897962,.068,true);
     stripe(main,3.50,alpine?0x686563:0x666565,.11,true);
     stripe(sideStreet,2.85,0x958a78,.15);stripe(sideStreet,2.45,0x797571,.18);
-    for(let along=-39;along<39;along+=9)stripe(curve([[0,along],[0,along+3.0]]),.052,0xc9c4a6,.22);
+    for(let along=16-town.north;along<town.south-17;along+=9)stripe(curve([[0,along],[0,along+3.0]]),.052,0xc9c4a6,.22);
     const houseRows=[[-11,-19],[-11,1],[-11,22],[11,-31],[12,-12],[10,9],[12,29],[-32,-13],[-32,12]];
+    for(const sign of [-1,1]){
+      for(let d=46;d<(sign<0?town.north:town.south)-3;d+=13){
+        for(const side of [-1,1]){
+          const along=sign*d+(side>0?3:0),across=side*(10+Math.abs(Math.round(d/13)+town.index)%3);
+          const lot=point(across,along);
+          if(riverBankDistance(lot.x,lot.z)>7 && !paddyContains(lot.x,lot.z,5))houseRows.push([across,along]);
+        }
+      }
+    }
     const pose=new T.Object3D(),color=new T.Color();
     function box(x,y,z,w,h,d,yaw,tint){
       pose.position.set(x,y,z);pose.rotation.set(0,yaw,0);pose.scale.set(w,h,d);pose.updateMatrix();
       details.push([pose.matrix.clone(),color.set(tint).clone()]);
     }
     for(const [i,[across,along]] of houseRows.entries()){
-      const p=point(across,along),front=across>0 || across===-11?-1:1;
-      const street=across< -15?-22:across===-11?-22:0;
+      const p=point(across,along),front=across>0 || (i<9 && across===-11)?-1:1;
+      const street=i<9 && (across< -15 || across===-11)?-22:0;
       const yaw=front*Math.PI/2+(i%3-1)*.095;
       const foundation=Math.max(...[-3.7,3.7].flatMap(dz=>[-2.8,2.8].map(dx=>terrain(p.x+dx,p.z+dz))))-.13;
       const home=cottage(alpine,i%2);home.name=(i===4?'Village shop':'Village home');home.position.set(p.x,foundation,p.z);home.rotation.y=yaw;
@@ -207,53 +231,77 @@ export function createVillages(root,{region,trailCenter,terrain,riverBankDistanc
     const furniture=new T.InstancedMesh(cube,trim,details.length);
     details.forEach(([m,c],i)=>{furniture.setMatrixAt(i,m);furniture.setColorAt(i,c);});
     furniture.castShadow=true;group.add(furniture);disposable.push(furniture);
-    const length=loop.getLength();
-    const traffic=[0,1,2].map(slot=>{
-      const {model,ready}=trafficChoice(slot,town.index,alpine);
+    // Each trip crosses the village boundary. The van takes the shop street.
+    const routes=[0,1,2].map(slot=>{
+      const reverse=slot===2,lane=reverse?1.7:-1.7,points=[];
+      for(let z=-300;z<=300;z+=5){
+        points.push([lane,z]);
+      }
+      if(slot===1){
+        const entry=points.findIndex(p=>p[1]===-45),exit=points.findIndex(p=>p[1]===45);
+        points.splice(entry+1,exit-entry-1,[-1.7,-37],[-9,-41],[-18,-37],[-22,-27],[-22,0],[-22,27],[-20,36],[-13,41],[-5,40],[-1.7,35]);
+      }
+      return curve(reverse?points.reverse():points);
+    });
+    const traffic=[0,1,2,0,1,2].map((slot,i)=>{
+      const route=routes[i<3?slot:(slot+2)%3],length=route.getLength();
+      const {model,ready}=trafficChoice(slot,town.index+(i>=3?1:0),alpine);
       const car=new T.Group();car.name='Village traffic';group.add(car);
       car.userData={model:model.name,category:model.category,width:model.width,length:model.length,height:model.height};
-      const state={car,model,distance:([.05,.41,.79][slot])*length,cruise:[3.7,3.25,2.8][slot],speed:0,halt:0,vx:0,vz:0,obstacle:{kind:'vehicle',model:model.name}};
+      const state={car,model,route,length,distance:[.48,.53,.44,.22,.74,.66][i]*length,cruise:[7.8,5.0,6.2][slot],offset:new T.Vector2(),slide:new T.Vector2(),yawOffset:0,spin:0,lastImpact:-Infinity,damage:0,speed:0,halt:0,vx:0,vz:0,obstacle:{kind:'vehicle',model:model.name}};
       ready.then(geometry=>{
         const body=new T.Mesh(geometry,trafficPaint);body.name=model.name;body.castShadow=body.receiveShadow=true;car.add(body);
-        state.lamps=installLamps(car,body,model);
+        state.body=body;state.lamps=installLamps(car,body,model);
         state.lamps.fixtures.visible=false;
       });
       return state;
     });
     root.add(group);
-    return {town,group,loop,length:loop.getLength(),obstacles,traffic,disposable};
+    return {town,group,obstacles,traffic,disposable};
   }
   function update(time,x,z,lightLevel=0){
     const town=nearest(z);
     if(Math.abs(z-town.center)>185 || Math.abs(x-trailCenter(z))>195){if(active)clear();return;}
     if(active?.town.key!==town.key){clear();active=build(town);}
     const dt=previousTime===null?0:Math.max(0,Math.min(.1,time-previousTime));previousTime=time;clock=time;
-    const {traffic,loop,length}=active;
+    const {traffic}=active;
     for(const s of traffic){
+      const {route:loop,length}=s;
       if(s.lamps){
         s.lamps.fixtures.visible=lightLevel>.03;
+        s.lamps.beam.visible=Math.hypot(x-s.car.position.x,z-s.car.position.z)<65;
         s.lamps.beam.intensity=52*lightLevel;
+        s.lamps.hazards.visible=time<s.halt && (time-s.lastImpact)%1<.5;
       }
       const u=(s.distance%length)/length,p=loop.getPointAt(u),dir=loop.getTangentAt(u);
       const dx=x-p.x,dz=z-p.z,forward=dx*dir.x+dz*dir.z,lateral=Math.abs(dx*dir.z-dz*dir.x);
       const lead=traffic.some(other=>{
         if(other===s)return false;
-        const distance=(other.distance-s.distance+length)%length;
-        return distance<(s.model.length+other.model.length)*.5+4+s.speed*.6;
+        const dx=other.car.position.x-p.x,dz=other.car.position.z-p.z;
+        const gap=dx*dir.x+dz*dir.z;
+        return gap>0 && gap<(s.model.length+other.model.length)*.5+3+s.speed*.7 &&
+          Math.abs(dx*dir.z-dz*dir.x)<(other.model.width+s.model.width)*.42;
       });
       const yieldToPlayer=forward>0 && forward<s.model.length*.5+4.0+s.speed*1.3 && lateral<s.model.width*.5+1.15;
-      const target=s.halt>time || yieldToPlayer || lead?0:s.cruise;
+      const target=s.halt>time || yieldToPlayer || lead?0:s.cruise*(1-.40*s.damage);
       s.speed=T.MathUtils.damp(s.speed,target,target===0?8:2,dt);
       s.distance=(s.distance+dt*s.speed)%length;
       const t=s.distance/length,v=loop.getPointAt(t),ahead=loop.getTangentAt(t);
       s.vx=ahead.x*s.speed;s.vz=ahead.z*s.speed;
+      s.slide.multiplyScalar(Math.exp(-2.2*dt));s.offset.addScaledVector(s.slide,dt);
+      s.spin*=Math.exp(-3.1*dt);s.yawOffset+=s.spin*dt;
+      if(time>s.halt){
+        s.offset.multiplyScalar(Math.exp(-.84*dt));s.yawOffset*=Math.exp(-1.1*dt);
+      }
+      v.x+=s.offset.x;v.z+=s.offset.y;
+      s.vx+=s.slide.x;s.vz+=s.slide.y;
       const axle=s.model.length*.34,track=s.model.width*.35;
       const height=(forward,across)=>terrain(v.x+ahead.x*forward-ahead.z*across,v.z+ahead.z*forward+ahead.x*across);
       const frontLeft=height(axle,-track),frontRight=height(axle,track),rearLeft=height(-axle,-track),rearRight=height(-axle,track);
       const pitch=Math.atan2(frontLeft+frontRight-rearLeft-rearRight,4*axle);
       const roll=Math.atan2(frontRight+rearRight-frontLeft-rearLeft,4*track);
       const y=(frontLeft+frontRight+rearLeft+rearRight)*.25;
-      s.car.position.set(v.x,y+.15,v.z);s.car.rotation.set(pitch,Math.atan2(-ahead.x,-ahead.z),roll,'YXZ');
+      s.car.position.set(v.x,y+.15,v.z);s.car.rotation.set(pitch,Math.atan2(-ahead.x,-ahead.z)+s.yawOffset,roll,'YXZ');
     }
   }
   function collide(body,radius,hit){
@@ -277,8 +325,34 @@ export function createVillages(root,{region,trailCenter,terrain,riverBankDistanc
       const yaw=s.car.rotation.y,fx=-Math.sin(yaw),fz=-Math.cos(yaw);
       // A capsule follows the entire vehicle, including a long truck's rear overhang.
       const along=T.MathUtils.clamp(dx*fx+dz*fz,halfWidth-halfLength,halfLength-halfWidth);
+      const cx=p.x+fx*along,cz=p.z+fz*along;
+      const separation=Math.hypot(body.x-cx,body.z-cz)||1;
+      const nx=(body.x-cx)/separation,nz=(body.z-cz)/separation;
+      const impact=-((body.vx*.1-s.vx)*nx+(body.vz*.1-s.vz)*nz);
       if(contact(p.x+fx*along,p.z+fz*along,halfWidth,p.y+s.model.height+along*Math.sin(s.car.rotation.x),s.obstacle,s.vx,s.vz)){
-        s.halt=clock+1.8;s.speed=s.vx=s.vz=0;
+        if(impact<.75 || clock-s.lastImpact<.25)continue;
+        s.lastImpact=clock;
+        const push=Math.min(12,impact*(s.model.category==='truck'?.32:.68));
+        s.slide.add(new T.Vector2(-nx*push,-nz*push));
+        const lever=(fx*nz-fz*nx)*along/halfLength;
+        s.spin=T.MathUtils.clamp(s.spin+lever*push*.42,-3,3);
+        s.halt=clock+Math.min(10,.8+impact*.45);s.speed*=.22;
+        if(impact>3 && s.body){
+          if(!s.damage){
+            s.body.geometry=s.body.geometry.clone();active.disposable.push(s.body.geometry);
+          }
+          s.damage=Math.min(1,s.damage+.024*impact);
+          s.car.updateWorldMatrix(true,false);
+          const local=s.car.worldToLocal(new T.Vector3(cx+nx*halfWidth,p.y+s.model.height*.45,cz+nz*halfWidth));
+          const attr=s.body.geometry.attributes.position;
+          const reach=halfWidth+Math.min(1.5,impact*.07),depth=Math.min(.42,impact*.025);
+          for(let i=0;i<attr.count;i++){
+            const x=attr.getX(i),y=attr.getY(i),z=attr.getZ(i);
+            const w=Math.max(0,1-Math.hypot(x-local.x,(y-local.y)*1.3,z-local.z)/reach);
+            if(w && y>.25)attr.setXYZ(i,x-Math.sign(local.x)*w*w*depth,y+w*w*.075,z-Math.sign(local.z)*w*w*depth);
+          }
+          attr.needsUpdate=true;s.body.geometry.computeVertexNormals();
+        }
       }
     }
   }
