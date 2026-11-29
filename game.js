@@ -647,6 +647,7 @@ if(rural){
       speed:speedAtBody,width,front,rear,mass,onContact:animalContact}
     : null;
   trails.update(x,z,time,vehicle,weather.wind,weather.trafficLights,weather);
+  trails.followDriver(camera,started?suv.group:null);
 }else world.updateGrass(suv);
 renderer.render(scene,camera);requestAnimationFrame(render)}requestAnimationFrame(render);
 function start(){if(!loaded)return;started=true;audio?.setEnabled(sound);camera.zoom=1;camera.updateProjectionMatrix();document.querySelector('#intro').hidden=true;document.querySelector('#intro').style.display='none'}document.querySelector('#start').onclick=start;
