@@ -8,9 +8,9 @@ Pick a vehicle in the garage, choose a location, and select **Start driving**. J
 
 | Action | Keyboard | Phone or tablet |
 | --- | --- | --- |
-| Accelerate | W or ↑ | Hold **GAS** |
-| Brake, then reverse | S or ↓ | Hold **BRAKE** |
-| Steer left or right | A / D or ← / → | Slide the steering pad left or right. Release to straighten. |
+| Accelerate | W or ↑ | Portrait: slide up on the drive pad. Landscape: hold **GAS** |
+| Brake, then reverse | S or ↓ | Slide down in portrait, or hold **BRAKE** |
+| Steer left or right | A / D or ← / → | Slide left or right. In portrait you can steer and accelerate with one thumb. Release to coast and straighten. |
 | Drift | Hold Space while steering | Hold **DRIFT** while steering |
 | Pause or resume | Esc | Tap **Pause** or **Resume drive** |
 

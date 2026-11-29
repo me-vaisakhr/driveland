@@ -10,8 +10,8 @@ const conditions={
 const fronts={sunny:['breezy','windy'],breezy:['rain','windy','sunny'],windy:['rain','storm'],rain:['storm','breezy'],storm:['rain','windy']};
 const hours={morning:8,afternoon:14,evening:18.35,night:23};
 
-export function createWeather(scene,sun,hemi,renderer){
-  const count=2200,geometry=new T.BufferGeometry(),positions=new Float32Array(count*6);
+export function createWeather(scene,sun,hemi,renderer,mobile=false){
+  const count=mobile?760:2200,geometry=new T.BufferGeometry(),positions=new Float32Array(count*6);
   const seeds=Array.from({length:count},()=>[Math.random()*100,Math.random()*100,Math.random()*30,Math.random()]);
   const attribute=new T.BufferAttribute(positions,3).setUsage(T.DynamicDrawUsage);
   geometry.setAttribute('position',attribute);
@@ -98,7 +98,7 @@ export function createWeather(scene,sun,hemi,renderer){
         positions[k]=px;positions[k+1]=py;positions[k+2]=pz;
         positions[k+3]=px-len*state.wind*.43;positions[k+4]=py+len;positions[k+5]=pz-len*state.wind*.1;
       }
-      geometry.setDrawRange(0,n*2);attribute.needsUpdate=true;
+      geometry.setDrawRange(0,n*2);attribute.clearUpdateRanges();attribute.addUpdateRange(0,n*6);attribute.needsUpdate=true;
       drops.material.opacity=.2+.26*state.rain;
     }
     audio?.updateWeather(state.rain,state.wind,false);

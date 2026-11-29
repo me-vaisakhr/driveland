@@ -4,7 +4,7 @@ const clamp = (x,lo,hi) => Math.min(hi,Math.max(lo,x));
 
 export function step(c,k,dt,submergedDepth=waterDepth(c.x,c.y),wheelGrip=null,sandFirmness=null) {
   const profile=c.profile;
-  const throttle = Number(!!(k.ArrowUp || k.w))-Number(!!(k.ArrowDown || k.s));
+  const throttle = k.ArrowDown || k.s ? -1 : k.ArrowUp || k.w ? 1 : clamp(k.touchThrottle||0,-1,1);
   const steering = Number(!!(k.ArrowRight || k.d))-Number(!!(k.ArrowLeft || k.a)) || clamp(k.touchSteer||0,-1,1);
   const drift = !!k[' '], depth = submergedDepth;
   const firmness = sandFirmness ?? clamp(1-(shore(c.y)-c.x)/85,0,1);
