@@ -88,3 +88,8 @@ header{column-gap:8px}
 .wordmark,.pause-brand{display:block;height:auto;object-fit:contain}
 .wordmark{width:clamp(98px,27vw,180px);max-width:34%;min-width:0}
 .pause-brand{width:min(190px,74%);margin:0 auto 12px}
+
+.garage-credits{border-top:1px solid #fff4;margin-top:14px;padding-top:10px;font:12px/1.5 system-ui;color:#fff4de}
+.garage-credits a{color:inherit;text-underline-offset:2px}
+.garage-credits summary{cursor:pointer;padding:5px 0;width:fit-content;font-weight:650}
+#intro .garage-credits details p{display:block;margin:5px 0 10px;font:inherit;color:inherit}
