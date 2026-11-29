@@ -1,7 +1,7 @@
 import * as T from './vendor/three.module.js';
 const gustClock={value:0},gustPower={value:.1},groundWet={value:0};
 export function setTerrainWeather(time,wind,wet){
-  gustClock.value=time;gustPower.value=wind;groundWet.value=wet;
+  gustClock.value=time;gustPower.value=.17+.83*wind;groundWet.value=wet;
 }
 function windInLeaves(shader){
   shader.uniforms.gustClock=gustClock;shader.uniforms.gustPower=gustPower;
@@ -10,9 +10,9 @@ function windInLeaves(shader){
     #include <begin_vertex>
     #ifdef USE_INSTANCING
       vec2 stem=(modelMatrix*instanceMatrix*vec4(0.,0.,0.,1.)).xz;
-      float swing=sin(dot(stem,vec2(.23,.17))-gustClock*2.4)+.4*sin(stem.x*.63-gustClock*4.);
-      transformed.x+=gustPower*max(0.,position.y)*(.073+.065*swing);
-      transformed.z+=gustPower*max(0.,position.y)*(.025+.02*swing);
+      float swing=sin(dot(stem,vec2(.18,.11))-gustClock*1.7)+.32*sin(stem.x*.47-gustClock*2.8);
+      transformed.x+=gustPower*max(0.,position.y)*(.05+.125*swing);
+      transformed.z+=gustPower*max(0.,position.y)*(.018+.046*swing);
     #endif
   `);
 }
@@ -438,14 +438,6 @@ function riverTile(ox,oz,size,material){
 }
 export function createTrails(scene,makeVillages){
   const root=new T.Group();scene.add(root);root.visible=false;
-  // The driver's opaque geometry marks its own pixels before scenery is drawn.
-  // Everywhere outside that silhouette retains the normal depth-tested landscape.
-  root.addEventListener('childadded',({child})=>child.traverse(mesh=>{
-    const m=mesh.material;
-    if(!mesh.isMesh || !m || m.isShaderMaterial || Array.isArray(m))return;
-    m.stencilWrite=true;m.stencilWriteMask=0;
-    m.stencilFunc=T.NotEqualStencilFunc;m.stencilRef=1;
-  }));
   const size=80,tiles=new Map(),seed=(x,z,i)=>random(x*5279+z*1357+i*17);
   // Forest Floor, Poly Haven (CC0). Tile UVs span exactly one terrain chunk.
   const soil=loadSand('trail_Diffuse.jpg',T.SRGBColorSpace);

@@ -1,3 +1,4 @@
+import {createDriverOutline} from './driver-outline.js';
 import {createPuddles} from './puddles.js';
 import {createVillages} from './villages.js';
 import {createWeather} from './weather.js';
@@ -10,10 +11,11 @@ import {furnishBeach} from './scenery.js';
 import {beachObjects} from './wildlife.js';
 import {createSUV} from './suv.js';
 const canvas=document.querySelector('canvas'),keys={},car={x:0,y:0,a:.42,vx:0,vy:0};let started=false,paused=false,sound=false,audio=null,time=0,last=0,speed=0,depth=0;
-let renderer;try{renderer=new T.WebGLRenderer({canvas,antialias:true,stencil:true,powerPreference:'high-performance'})}catch(e){document.querySelector('#ride-info').textContent='This 3D game needs WebGL. Please try a current Chrome, Safari, or Firefox browser.';throw e}
-renderer.setPixelRatio(Math.min(devicePixelRatio||1,1.75));renderer.shadowMap.enabled=true;renderer.shadowMap.type=T.PCFSoftShadowMap;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=.92;renderer.outputColorSpace=T.SRGBColorSpace;
+const touchDevice=matchMedia("(pointer: coarse)").matches;
+let renderer;try{renderer=new T.WebGLRenderer({canvas,antialias:!touchDevice,powerPreference:'high-performance'})}catch(e){document.querySelector('#ride-info').textContent='This 3D game needs WebGL. Please try a current Chrome, Safari, or Firefox browser.';throw e}
+renderer.setPixelRatio(Math.min(devicePixelRatio||1,touchDevice?1.25:1.75));renderer.shadowMap.enabled=true;renderer.shadowMap.type=T.PCFSoftShadowMap;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=.92;renderer.outputColorSpace=T.SRGBColorSpace;
 const scene=new T.Scene();scene.background=new T.Color(0xc3dcd4);scene.fog=new T.FogExp2(0xc3d6bd,.0009);const camera=new T.OrthographicCamera(-45,45,40,-40,.1,500);let half=43;
-const hemi=new T.HemisphereLight(0xc6e5e8,0xd9ac69,.95);scene.add(hemi);const sun=new T.DirectionalLight(0xffe3b5,2.7);sun.position.set(-60,42,-45);sun.castShadow=true;sun.shadow.mapSize.set(2048,2048);Object.assign(sun.shadow.camera,{left:-65,right:65,top:65,bottom:-65,near:1,far:200});sun.shadow.bias=-.00035;sun.shadow.normalBias=.035;sun.shadow.radius=3;scene.add(sun);scene.add(sun.target);
+const hemi=new T.HemisphereLight(0xc6e5e8,0xd9ac69,.95);scene.add(hemi);const sun=new T.DirectionalLight(0xffe3b5,2.7);sun.position.set(-60,42,-45);sun.castShadow=true;sun.shadow.mapSize.setScalar(touchDevice?1024:2048);Object.assign(sun.shadow.camera,{left:-65,right:65,top:65,bottom:-65,near:1,far:200});sun.shadow.bias=-.00035;sun.shadow.normalBias=.035;sun.shadow.radius=3;scene.add(sun);scene.add(sun.target);
 // A warm sky reflection gives paint, chrome and windows a natural response to light.
 const sky=document.createElement('canvas');sky.width=512;sky.height=256;const sg=sky.getContext('2d'),grad=sg.createLinearGradient(0,0,0,256);grad.addColorStop(0,'#7eafbd');grad.addColorStop(.5,'#e2e8d5');grad.addColorStop(.53,'#f3d6a1');grad.addColorStop(1,'#c99b61');sg.fillStyle=grad;sg.fillRect(0,0,512,256);const env=new T.CanvasTexture(sky);env.mapping=T.EquirectangularReflectionMapping;env.colorSpace=T.SRGBColorSpace;scene.environment=env;scene.environmentIntensity=.75;
 const climate=createWeather(scene,sun,hemi,renderer);
@@ -33,31 +35,7 @@ const fleet={
 };
 const picker=document.querySelector('#vehicle'),models=new Map();
 try{const saved=localStorage.getItem('shoreline.vehicle');if(Object.hasOwn(fleet,saved))picker.value=saved;}catch{}
-const driverMask=new T.MeshBasicMaterial({colorWrite:false,depthWrite:false,depthTest:false,
-  stencilWrite:true,stencilRef:1,stencilFunc:T.AlwaysStencilFunc,stencilZPass:T.ReplaceStencilOp});
-driverMask.visible=false;
-const driverMaskVariants=new Map();
-function installDriverMask(vehicle){
-  if(vehicle.group.userData.maskReady)return;
-  const opaque=[];
-  vehicle.group.traverse(mesh=>{
-    if(mesh.isMesh && !mesh.material.transparent)opaque.push(mesh);
-  });
-  for(const part of opaque){
-    let material=driverMask;
-    if(part.material.alphaTest){
-      if(!driverMaskVariants.has(part.material)){
-        const cutout=driverMask.clone();
-        cutout.map=part.material.map;cutout.alphaTest=part.material.alphaTest;cutout.side=part.material.side;
-        driverMaskVariants.set(part.material,cutout);
-      }
-      material=driverMaskVariants.get(part.material);
-    }
-    const mask=new T.Mesh(part.geometry,material);
-    mask.renderOrder=-10000;mask.name='Driver silhouette';part.add(mask);
-  }
-  vehicle.group.userData.maskReady=true;
-}
+const outlineDriver=createDriverOutline(scene);
 let suv,loaded=false;
 function selectVehicle(){
   const key=picker.value;
@@ -69,7 +47,6 @@ function selectVehicle(){
   const selected=suv;
   selected.ready.then(()=>{
     if(suv!==selected)return;
-    installDriverMask(selected);
     loaded=true;for(const id of ['start','dunes'])document.getElementById(id).disabled=false;
     try{localStorage.setItem('shoreline.vehicle',key);}catch{}
   }).catch(()=>{
@@ -251,7 +228,7 @@ function effects(dt,tires){washTracks();const x=car.x/10,z=car.y/10;let current=
     landWheel(dt,tire,side*Math.cos(car.a),side*Math.sin(car.a),car.vx*.1,car.vy*.1,speed*.1,drifting);
   }
 }previous=current;}else previous=null;
-for(let i=particles.length-1;i>=0;i--){const p=particles[i];p.age+=dt;if(p.age>=p.life || ((p.wet || p.damp) && p.vy<0 && p.y<=Math.max(terrainHeight(p.x,p.z),waterSurface(p.x,p.z,time)))){particles.splice(i,1);continue}p.x+=p.vx*dt;p.z+=p.vz*dt;p.y+=p.vy*dt;p.vy-=dt*(p.wet||p.damp?9:.5)}pGeo.setDrawRange(0,particles.length);for(let i=0;i<particles.length;i++){const p=particles[i];positions[i*3]=p.x;positions[i*3+1]=p.y;positions[i*3+2]=p.z;pSizes[i]=p.size*(p.wet?1:1+p.age);pAlpha[i]=(1-p.age/p.life)*(p.wet?.85:.48);pColors[i*3]=p.wet?.9:p.damp?.37:.85;pColors[i*3+1]=p.wet?.97:p.damp?.28:.69;pColors[i*3+2]=p.wet?.94:p.damp?.17:.43}for(const key of ['position','size','alpha','color'])pGeo.attributes[key].needsUpdate=true;pMat.uniforms.uScale.value=innerHeight/(half*2)*renderer.getPixelRatio();}
+for(let i=particles.length-1;i>=0;i--){const p=particles[i];p.age+=dt;if(p.age>=p.life || ((p.wet || p.damp) && p.vy<0 && p.y<=Math.max(terrainHeight(p.x,p.z),waterSurface(p.x,p.z,time)))){particles.splice(i,1);continue}if(!p.wet&&!p.damp)p.vx+=dt*(.3+1.2*climate.state.wind);p.x+=p.vx*dt;p.z+=p.vz*dt;p.y+=p.vy*dt;p.vy-=dt*(p.wet||p.damp?9:.5)}pGeo.setDrawRange(0,particles.length);for(let i=0;i<particles.length;i++){const p=particles[i];positions[i*3]=p.x;positions[i*3+1]=p.y;positions[i*3+2]=p.z;pSizes[i]=p.size*(p.wet?1:1+p.age);pAlpha[i]=(1-p.age/p.life)*(p.wet?.85:.48);pColors[i*3]=p.wet?.9:p.damp?.37:.85;pColors[i*3+1]=p.wet?.97:p.damp?.28:.69;pColors[i*3+2]=p.wet?.94:p.damp?.17:.43}for(const key of ['position','size','alpha','color'])pGeo.attributes[key].needsUpdate=true;pMat.uniforms.uScale.value=innerHeight/(half*2)*renderer.getPixelRatio();}
 // Small gulls flap above the wash; shadows remain on the sand below.
 const birds=[];
 const feathers=new T.MeshStandardMaterial({color:0xeee8d9}),tips=new T.MeshStandardMaterial({color:0x434746}),bill=new T.MeshStandardMaterial({color:0xe6aa4b});
@@ -665,7 +642,20 @@ function advanceCar(dt){
   collideCar();speed=Math.hypot(car.vx,car.vy);depth=support.depth;
   recoverFromSea(dt);updateJump(dt);
 }
-function render(now){const dt=Math.min((now-last)/1000,.035)||.016;last=now;const x0=car.x/10,z0=car.y/10,a0=car.a,bottom0=suv.group.position.y+.15,entrySpeed=Math.hypot(car.vx,car.vy)*.1;if(!paused){time+=dt;if(started){const steps=Math.ceil(dt*120);for(let i=0;i<steps;i++){
+let frameSum=0,frameCount=0,goodWindows=0;
+function mobileResolution(elapsed){
+  if(!touchDevice || !started || paused || elapsed<=0 || elapsed>.18)return;
+  frameSum+=elapsed;frameCount++;
+  if(frameSum<3)return;
+  const average=frameSum/frameCount,ratio=renderer.getPixelRatio();
+  goodWindows=average<.020?goodWindows+1:0;
+  if(average>.033 && ratio>.85)renderer.setPixelRatio(Math.max(.85,ratio-.15));
+  else if(goodWindows>=4 && ratio<Math.min(devicePixelRatio,1.25)){
+    renderer.setPixelRatio(Math.min(devicePixelRatio,1.25,ratio+.1));goodWindows=0;
+  }
+  frameSum=frameCount=0;
+}
+function render(now){mobileResolution((now-last)/1000);const dt=Math.min((now-last)/1000,.035)||.016;last=now;const x0=car.x/10,z0=car.y/10,a0=car.a,bottom0=suv.group.position.y+.15,entrySpeed=Math.hypot(car.vx,car.vy)*.1;if(!paused){time+=dt;if(started){const steps=Math.ceil(dt*120);for(let i=0;i<steps;i++){
   const falling=airborne?-jumpVelocity:0;advanceCar(dt/steps);
   if(falling>3.5 && !airborne)audio?.event('crash',falling/15);
 }const {tires}=wheelSupport(time);
@@ -688,7 +678,7 @@ suv.group.rotation.set(initial?initial.pitch:pitch,-car.a,initial?initial.roll:r
 if(!paused && started)smoke.update(dt,time,Math.max(wreckDamage,car.coolingDamage||0),suv.group,car,innerHeight*renderer.getPixelRatio()/(2*half));
 for(let i=0;i<suv.wheels.length;i++)suv.wheels[i].pivot.position.y=suv.hubHeight+wheelTravel[i];
 if (!paused) {
-  const steer = Number(!!(keys.ArrowLeft || keys.a)) - Number(!!(keys.ArrowRight || keys.d));
+  const steer = -((Number(!!(keys.ArrowRight || keys.d))-Number(!!(keys.ArrowLeft || keys.a))) || keys.touchSteer || 0);
   for (const {pivot, wheel, front} of suv.wheels) {
     if (front) pivot.rotation.y = T.MathUtils.damp(pivot.rotation.y, steer * .35, 10, dt);
     const heading = car.a - pivot.rotation.y;
@@ -752,9 +742,7 @@ if(rural){
 puddles.update(started&&!paused?dt:0,time,x,z,locationPicker.value,weather);
 if(rural && started && !paused)trails.visitTrafficWheels(x,z,trafficWheel.bind(null,dt));
 trackMesh.count=trackCount;
-driverMask.visible=rural && started && depth<.12;
-for(const mask of driverMaskVariants.values())mask.visible=driverMask.visible;
-renderer.state.buffers.stencil.setMask(0xff);
+outlineDriver(suv.group,camera,loaded && started && depth<.12,innerWidth,innerHeight,renderer.getPixelRatio());
 renderer.render(scene,camera);requestAnimationFrame(render)}requestAnimationFrame(render);
 function start(){if(!loaded)return;started=true;audio?.setEnabled(sound);camera.zoom=1;camera.updateProjectionMatrix();document.querySelector('#intro').hidden=true;document.querySelector('#intro').style.display='none'}document.querySelector('#start').onclick=start;
 document.querySelector('#dunes').onclick=()=>{
@@ -766,11 +754,29 @@ document.querySelector('#garage').onclick=()=>{
   const intro=document.querySelector('#intro');intro.hidden=false;intro.style.display='';
   picker.focus();
 };
-function clearKeys(){for(const key in keys)keys[key]=false;document.querySelectorAll('.active').forEach(b=>b.classList.remove('active'))}
+function clearKeys(){resetSteering();for(const key in keys)keys[key]=false;document.querySelectorAll('.active').forEach(b=>b.classList.remove('active'))}
 function setPause(value){paused=value;clearKeys();document.querySelector('#paused').hidden=!value;document.querySelector('#pause').textContent=value?'Resume':'Pause';audio?.setEnabled(sound&&!paused);
 if(value)document.querySelector('#resume').focus();
 else{document.querySelector('#paused details').open=false;document.querySelector('#pause').focus();}}document.querySelector('#pause').onclick=()=>{if(!started)return;setPause(!paused)};document.querySelector('#resume').onclick=()=>setPause(false);addEventListener('blur',()=>{if(started)setPause(true)});document.addEventListener('visibilitychange',()=>{if(document.hidden&&started)setPause(true)});
 const normalize=k=>k.startsWith('Arrow')?k:k.toLowerCase();addEventListener('keydown',e=>{if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight',' '].includes(e.key))e.preventDefault();if(!started)return;if(e.key==='Escape'){setPause(!paused);return}keys[normalize(e.key)]=true});addEventListener('keyup',e=>keys[normalize(e.key)]=false);
+const steeringPad=document.getElementById('steer-pad');
+let steeringPointer=null;
+function setSteering(value){
+  keys.touchSteer=value;steeringPad.style.setProperty('--turn',value);
+  steeringPad.setAttribute('aria-valuenow',String(Math.round(value*100)));
+}
+function resetSteering(){steeringPointer=null;setSteering(0);}
+function steerPointer(e){
+  const box=steeringPad.getBoundingClientRect();
+  const value=T.MathUtils.clamp((e.clientX-box.left-box.width/2)/(box.width*.41),-1,1);
+  setSteering(Math.sign(value)*Math.max(0,(Math.abs(value)-.06)/.94)**1.35);
+}
+steeringPad.onpointerdown=e=>{
+  if(!started || paused || steeringPointer!==null)return;
+  e.preventDefault();steeringPointer=e.pointerId;steeringPad.setPointerCapture(e.pointerId);steerPointer(e);
+};
+steeringPad.onpointermove=e=>{if(e.pointerId===steeringPointer)steerPointer(e);};
+steeringPad.onpointerup=steeringPad.onpointercancel=steeringPad.onlostpointercapture=e=>{if(e.pointerId===steeringPointer)resetSteering();};
 for(const b of document.querySelectorAll('[data-key]')){b.onpointerdown=e=>{e.preventDefault();if(!started)start();b.setPointerCapture(e.pointerId);keys[b.dataset.key]=true;b.classList.add('active')};b.onpointerup=b.onpointercancel=()=>{keys[b.dataset.key]=false;b.classList.remove('active')}}
 document.querySelector('#recover').onclick=()=>{
   if(!crashReason)return;
