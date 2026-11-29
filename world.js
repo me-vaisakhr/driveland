@@ -613,7 +613,7 @@ export function createTrails(scene,makeVillages){
   const stone=new T.DodecahedronGeometry(1,0),rockMat=new T.MeshStandardMaterial({color:0x878375,roughness:1});
   const pose=new T.Object3D(),tint=new T.Color();
   const landmarks=createRouteLandmarks(),addVerge=createTrailVerge(),life=createRuralLife(),birds=createRuralBirds(root);
-  const villages=makeVillages?.(root,{region:()=>region,trailCenter,terrain:ruralHeight,riverBankDistance,paddyContains,cottage:life.cottageMesh});
+  const villages=makeVillages?.(root,{region:()=>region,trailCenter,terrain:ruralHeight,waterSurface,riverBankDistance,paddyContains,cottage:life.cottageMesh});
   villageRoute=villages;
   const addScenery=createScenicLandmarks(gravel);
   function populate(ix,iz){
@@ -705,7 +705,7 @@ export function createTrails(scene,makeVillages){
   function update(x,z,time=0,vehicle=null,windStrength=.35,trafficLights=0,weather){
     stream.uniforms.clock.value=time;
     stream.uniforms.ridge.value=Number(region==='ridge');
-    birds.update(time,x,z,vehicle,weather,tiles.values());villages?.update(time,x,z,trafficLights);
+    birds.update(time,x,z,vehicle,weather,tiles.values());villages?.update(time,x,z,trafficLights,weather);
     for(const tile of tiles.values()){tile.holding?.update(time,x,z,vehicle,weather);tile.deer?.update(time,x,z,vehicle,weather);tile.scenic?.update(time,windStrength);}
     const ix=Math.floor(x/size+.5),iz=Math.floor(z/size+.5),key=ix+','+iz;
     if(last===key)return;last=key;

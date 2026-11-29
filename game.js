@@ -84,7 +84,7 @@ function resize(){const w=innerWidth,h=innerHeight;renderer.setSize(w,h,false);h
 const trackColor=new T.Color();
 const maxTracks=9000,trackMesh=new T.InstancedMesh(new T.BoxGeometry(.25,.018,1),new T.MeshStandardMaterial({color:0xffffff,transparent:true,opacity:.61,roughness:1,depthWrite:false}),maxTracks);trackMesh.instanceMatrix.setUsage(T.DynamicDrawUsage);trackMesh.renderOrder=1;trackMesh.count=0;trackMesh.frustumCulled=false;scene.add(trackMesh);let trackCount=0,trackIndex=0,previous=null;const mat=new T.Matrix4(),rot=new T.Quaternion(),scale=new T.Vector3(),at=new T.Vector3();
 const maxParticles=1400,particles=[],pGeo=new T.BufferGeometry(),positions=new Float32Array(maxParticles*3),pColors=new Float32Array(maxParticles*3),pSizes=new Float32Array(maxParticles),pAlpha=new Float32Array(maxParticles);pGeo.setAttribute('position',new T.BufferAttribute(positions,3));pGeo.setAttribute('color',new T.BufferAttribute(pColors,3));pGeo.setAttribute('size',new T.BufferAttribute(pSizes,1));pGeo.setAttribute('alpha',new T.BufferAttribute(pAlpha,1));const pMat=new T.ShaderMaterial({transparent:true,depthWrite:false,uniforms:{uScale:{value:10}},vertexShader:`attribute float size;attribute float alpha;attribute vec3 color;varying vec3 vColor;varying float vAlpha;uniform float uScale;void main(){vColor=color;vAlpha=alpha;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);gl_PointSize=size*uScale;}`,fragmentShader:`varying vec3 vColor;varying float vAlpha;void main(){float r=length(gl_PointCoord-.5)*2.;if(r>1.)discard;float wet=step(vColor.r,vColor.b);float edge=mix(pow(1.-r,1.5),1.-smoothstep(.32,1.,r),wet);float glint=wet*(1.-smoothstep(.0,.30,length(gl_PointCoord-vec2(.36,.31))));gl_FragColor=vec4(vColor+vec3(glint*.16),edge*vAlpha);}`});const points=new T.Points(pGeo,pMat);pGeo.setDrawRange(0,0);points.renderOrder=5;points.frustumCulled=false;scene.add(points);
-function spawn(x,y,z,wet){particles.push({x,y,z,vx:-car.vx*.012+(Math.random()-.5)*(wet?2:3),vz:-car.vy*.012+(Math.random()-.5)*3,vy:wet?2+Math.random()*3:.4+Math.random()*1.6,age:0,life:wet?.65:1.5,size:wet?.15+Math.random()*.25:.65+Math.random()*.7,wet});if(particles.length>maxParticles)particles.shift()}
+function spawn(x,y,z,wet,vx=car.vx*.1,vz=car.vy*.1){particles.push({x,y,z,vx:-vx*.12+(Math.random()-.5)*(wet?2:3),vz:-vz*.12+(Math.random()-.5)*3,vy:wet?2+Math.random()*3:.4+Math.random()*1.6,age:0,life:wet?.65:1.5,size:wet?.15+Math.random()*.25:.65+Math.random()*.7,wet});if(particles.length>maxParticles)particles.shift()}
 function createWaterWakes(){
   const sheetGeometry=new T.BufferGeometry(),vertices=[],opacity=[],indices=[];
   for(let j=0;j<=10;j++){
@@ -173,9 +173,27 @@ function splashPuddle(pool,x,z,nx,nz,vx,vz,speed,owner,wheel){
     drop.life=.30+.17*drop.vy;
   }
 }
-function trafficPuddle(x,z,nx,nz,vx,vz,car,wheel){
+const trafficContacts=new WeakMap();
+function trafficWheel(dt,x,z,nx,nz,vx,vz,vehicle,i){
+  let state=trafficContacts.get(vehicle);
+  if(!state){state={delay:[0,0,0,0],wet:[],last:[]};trafficContacts.set(vehicle,state);}
+  const floor=terrainHeight(x,z),surface=waterSurface(x,z,time),depth=Math.max(0,surface-floor);
+  const wet=depth>.006,entry=wet && !state.wet[i],v=Math.hypot(vx,vz);
+  state.wet[i]=wet;state.delay[i]=Math.max(0,state.delay[i]-dt);
+  if(wet){
+    waterWheel(dt,x,z,surface,depth,floor,nx,nz,vx,vz,v,0,entry,state.delay,i);
+    state.last[i]=null;return;
+  }
   const pool=puddles.at(x,z);
-  if(pool)splashPuddle(pool,x,z,nx,nz,vx,vz,Math.hypot(vx,vz),car,wheel);
+  if(pool){splashPuddle(pool,x,z,nx,nz,vx,vz,v,vehicle,i);state.last[i]=null;return;}
+  if(i<2)return;
+  const paved=trails.isPaved(x,z),surfaceWetness=tireWetness();
+  if(!paved)stampTrack(state.last[i],x,z);
+  state.last[i]=paved?null:{x,z};
+  if(v>1.5)landWheel(dt,{x,z,floor,paved,surfaceWetness,moisture:Math.max(.18,surfaceWetness)},nx,nz,vx,vz,v,Math.abs(vx*nx+vz*nz)>1.6);
+}
+function tireWetness(){
+  return T.MathUtils.smoothstep(Math.max(climate.state.rain*2,climate.state.wet),.025,.30);
 }
 let previousFall=0;
 // Only impressions within reach of the surf need another waterline check.
@@ -189,32 +207,50 @@ function washTracks() {
     exposedTracks.delete(index);
   }
 }
+function stampTrack(old,tx,tz){
+  if(!old)return;
+  const dx=tx-old.x,dz=tz-old.z,length=Math.hypot(dx,dz);
+  if(length<=.012 || length>=3)return;
+  const x=(tx+old.x)/2,z=(tz+old.z)/2;
+  at.set(x,terrainHeight(x,z)+.045,z);
+  rot.setFromAxisAngle(T.Object3D.DEFAULT_UP,Math.atan2(dx,dz));scale.set(1,1,length+.03);
+  mat.compose(at,rot,scale);trackMesh.setMatrixAt(trackIndex,mat);trackMesh.instanceMatrix.needsUpdate=true;
+  exposedTracks.delete(trackIndex);
+  if(!rural && x>=coast(z)-5.6)exposedTracks.set(trackIndex,{x,z});
+  trackMesh.setColorAt(trackIndex,trackColor.set(rural?0x67543a:coast(tz)-tx<7?0x514736:0x8d7550));
+  trackMesh.instanceColor.needsUpdate=true;
+  trackIndex=(trackIndex+1)%maxTracks;trackCount=Math.min(maxTracks,trackCount+1);
+}
+function landWheel(dt,tire,nx,nz,vx,vz,v,drifting){
+  const {x:tx,z:tz,floor:ty}=tire;
+  const wetness=tire.surfaceWetness;
+  if(tire.paved && wetness<.12)return;
+  const rate=(drifting?110:24)*Math.min(1,v/5.5)*(tire.paved?wetness:.45+.55*(1-wetness));
+  for(let k=0,n=Math.floor(rate*dt+Math.random());k<n;k++){
+    const damp=Math.random()<Math.max(tire.moisture,wetness);
+    if(damp && !drifting && wetness<.45)continue;
+    spawn(tx,ty+.06,tz,tire.paved,vx,vz);
+    const grain=particles[particles.length-1];
+    grain.damp=damp && !tire.paved;
+    if(damp){grain.size=.08+Math.random()*.1;grain.life=.45;grain.vy=.35+Math.random()*.8;}
+    if(drifting){
+      grain.vx+=nx*(1+Math.random()*2)-vx*.12;
+      grain.vz+=nz*(1+Math.random()*2)-vz*.12;
+      grain.vy+=damp?.55:1.3;
+    }
+  }
+}
 function effects(dt,tires){washTracks();const x=car.x/10,z=car.y/10;let current=[];if(speed>5&&!airborne){for(let side of [-1,1]){const i=side<0?2:3,tire=tires[i],tx=tire.x,tz=tire.z,ty=tire.floor;
   const touching=wheelTravel[i]>-.139;
   current.push(touching?{x:tx,y:ty,z:tz}:null);
   if(!touching)continue;
   const old=previous?.[i-2],covered=tire.depth>.001 || !!tire.pool;
-  if(old&&!covered&&!tire.paved){const dx=tx-old.x,dz=tz-old.z,len=Math.hypot(dx,dz);if(len>.012&&len<3){at.set((tx+old.x)/2,terrainHeight((tx+old.x)/2,(tz+old.z)/2)+.045,(tz+old.z)/2);rot.setFromAxisAngle(T.Object3D.DEFAULT_UP,Math.atan2(dx,dz));scale.set(1,1,len+.03);mat.compose(at,rot,scale);trackMesh.setMatrixAt(trackIndex,mat);exposedTracks.delete(trackIndex);if(!rural && at.x>=coast(at.z)-5.6)exposedTracks.set(trackIndex,{x:at.x,z:at.z});trackMesh.setColorAt(trackIndex,trackColor.set(rural?0x67543a:coast(tz)-tx<7?0x514736:0x8d7550));trackMesh.instanceColor.needsUpdate=true;trackIndex=(trackIndex+1)%maxTracks;trackCount=Math.min(maxTracks,trackCount+1)}}if(speed>15){
-  const slip=Math.abs(car.vx*Math.cos(car.a)+car.vy*Math.sin(car.a));
-  const drifting=keys[' '] || slip>16;
-  if(covered)continue;
-  const wetness=tire.surfaceWetness;
-  if(tire.paved && wetness<.12)continue;
-  const rate=(drifting?110:24)*Math.min(1,speed/55)*(tire.paved?wetness:.45+.55*(1-wetness));
-  for(let k=0,n=Math.floor(rate*dt+Math.random());k<n;k++){
-    const damp=Math.random()<Math.max(tire.moisture,wetness);
-    if(damp && !drifting && wetness<.45)continue;
-    spawn(tx,ty+.06,tz,tire.paved);
-    const grain=particles[particles.length-1];
-    grain.damp=damp && !tire.paved;
-    if(damp){grain.size=.08+Math.random()*.1;grain.life=.45;grain.vy=.35+Math.random()*.8;}
-    if(drifting){
-      grain.vx+=side*Math.cos(car.a)*(1+Math.random()*2)-car.vx*.012;
-      grain.vz+=side*Math.sin(car.a)*(1+Math.random()*2)-car.vy*.012;
-      grain.vy+=damp?.55:1.3;
-    }
+  if(!covered && !tire.paved)stampTrack(old,tx,tz);
+  if(!covered && speed>15){
+    const drifting=keys[' '] || Math.abs(car.vx*Math.cos(car.a)+car.vy*Math.sin(car.a))>16;
+    landWheel(dt,tire,side*Math.cos(car.a),side*Math.sin(car.a),car.vx*.1,car.vy*.1,speed*.1,drifting);
   }
-}}previous=current;trackMesh.count=trackCount;trackMesh.instanceMatrix.needsUpdate=true}else previous=null;
+}previous=current;}else previous=null;
 for(let i=particles.length-1;i>=0;i--){const p=particles[i];p.age+=dt;if(p.age>=p.life || ((p.wet || p.damp) && p.vy<0 && p.y<=Math.max(terrainHeight(p.x,p.z),waterSurface(p.x,p.z,time)))){particles.splice(i,1);continue}p.x+=p.vx*dt;p.z+=p.vz*dt;p.y+=p.vy*dt;p.vy-=dt*(p.wet||p.damp?9:.5)}pGeo.setDrawRange(0,particles.length);for(let i=0;i<particles.length;i++){const p=particles[i];positions[i*3]=p.x;positions[i*3+1]=p.y;positions[i*3+2]=p.z;pSizes[i]=p.size*(p.wet?1:1+p.age);pAlpha[i]=(1-p.age/p.life)*(p.wet?.85:.48);pColors[i*3]=p.wet?.9:p.damp?.37:.85;pColors[i*3+1]=p.wet?.97:p.damp?.28:.69;pColors[i*3+2]=p.wet?.94:p.damp?.17:.43}for(const key of ['position','size','alpha','color'])pGeo.attributes[key].needsUpdate=true;pMat.uniforms.uScale.value=innerHeight/(half*2)*renderer.getPixelRatio();}
 // Small gulls flap above the wash; shadows remain on the sand below.
 const birds=[];
@@ -432,29 +468,32 @@ function spray(dt,tires){
     const entry=wet && !wetWheels[i],impact=entry?Math.min(11,fall):0;
     wetWheels[i]=wet;wakeDelay[i]=Math.max(0,wakeDelay[i]-dt);
     if(!wet || (v<.35 && impact<.9))continue;
-    const loaded=Math.min(1,Math.min(tire.depth,surface-wheelBottom+.05)/.22);
+    waterWheel(dt,tire.x,tire.z,surface,tire.depth,wheelBottom,side*c,side*s,vx,vz,v,impact,entry,wakeDelay,i);
+  }
+  previousFall=Math.max(0,-jumpVelocity);
+  waterWakes.update(dt);
+}
+function waterWheel(dt,x,z,surface,depth,wheelBottom,nx,nz,vx,vz,v,impact,entry,delay,i){
+    const loaded=Math.min(1,Math.min(depth,surface-wheelBottom+.05)/.22);
     const power=Math.min(1,.15+v*.052+impact*.105)*Math.sqrt(Math.max(0,loaded));
-    const slip=(vx*c+vz*s)*side;
+    const slip=vx*nx+vz*nz;
     const kick=(1.15+v*.30+impact*.32)*(.65+power*.45);
     const outward=Math.max(.45,kick+slip*.19);
-    const nx=side*c,nz=side*s,carryX=vx*.30,carryZ=vz*.30;
+    const carryX=vx*.30,carryZ=vz*.30;
     // The car carries some water forward while tread throws it away from the wheel.
-    if(entry || wakeDelay[i]===0){
-      waterWakes.emit(tire.x,surface,tire.z,Math.atan2(-nz,nx),power,impact,carryX,carryZ);
-      wakeDelay[i]=Math.max(.10,.26-v*.008)+(i%2)*.017;
+    if(entry || delay[i]===0){
+      waterWakes.emit(x,surface,z,Math.atan2(-nz,nx),power,impact,carryX,carryZ);
+      delay[i]=Math.max(.10,.26-v*.008)+(i%2)*.017;
     }
     const count=Math.floor(dt*(8+76*power)+Math.random())+(entry?Math.ceil(power*(3+impact)):0);
     for(let j=0;j<count;j++){
       const tangent=(Math.random()-.5)*(1.2+power*2.3);
-      spawn(tire.x,surface+.06,tire.z,true);
+      spawn(x,surface+.06,z,true);
       const drop=particles[particles.length-1],eject=outward*(.55+.7*Math.random());
       drop.vx=carryX+nx*eject-nz*tangent;drop.vz=carryZ+nz*eject+nx*tangent;
       drop.vy=.6+(1.0+3.2*power+impact*.26)*(.43+.60*Math.random());
       drop.life=.36+drop.vy*.22;drop.size=.075+Math.random()*(.14+.12*power);
     }
-  }
-  previousFall=Math.max(0,-jumpVelocity);
-  waterWakes.update(dt);
 }
 let camX=0,camZ=0,displaySpeed=document.querySelector('#speed'),stateLabel=document.querySelector('.location span');
 let jumpY=0,jumpVelocity=0,airborne=false,previousFloor=null;
@@ -630,7 +669,7 @@ function render(now){const dt=Math.min((now-last)/1000,.035)||.016;last=now;cons
   const falling=airborne?-jumpVelocity:0;advanceCar(dt/steps);
   if(falling>3.5 && !airborne)audio?.event('crash',falling/15);
 }const {tires}=wheelSupport(time);
-const rainWetness=T.MathUtils.smoothstep(Math.max(climate.state.rain*2,climate.state.wet),.025,.30);
+const rainWetness=tireWetness();
 for(const [i,tire] of tires.entries()){
   tire.pool=!airborne && wheelTravel[i]>-.139 && puddles.at(tire.x,tire.z);
   if(tire.pool){
@@ -711,7 +750,8 @@ if(rural){
 
 }else world.updateGrass(suv);
 puddles.update(started&&!paused?dt:0,time,x,z,locationPicker.value,weather);
-if(rural && started && !paused && weather.wet>.015)trails.visitTrafficWheels(x,z,trafficPuddle);
+if(rural && started && !paused)trails.visitTrafficWheels(x,z,trafficWheel.bind(null,dt));
+trackMesh.count=trackCount;
 driverMask.visible=rural && started && depth<.12;
 for(const mask of driverMaskVariants.values())mask.visible=driverMask.visible;
 renderer.state.buffers.stencil.setMask(0xff);

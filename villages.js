@@ -4,13 +4,22 @@ import {detailedTraffic,decodeTraffic} from './detailed-traffic.js';
 // Geometry and linear-space base colors, normals and roughness come from
 // "39 Low Poly Vehicle Free" by yelaman.arts (CC BY 4.0).
 const trafficGeometry=[];
-const trafficPaint=new T.MeshStandardMaterial({vertexColors:true,roughness:1,metalness:0,side:T.DoubleSide});
-trafficPaint.onBeforeCompile=shader=>{
-  shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nattribute float surfaceRoughness;varying float sourceRoughness;')
-    .replace('#include <begin_vertex>','#include <begin_vertex>\nsourceRoughness=surfaceRoughness;');
-  shader.fragmentShader=shader.fragmentShader.replace('#include <common>','#include <common>\nvarying float sourceRoughness;')
-    .replace('#include <roughnessmap_fragment>','#include <roughnessmap_fragment>\nroughnessFactor*=sourceRoughness;');
-};
+function trafficFinish(condition){
+  const paint=new T.MeshStandardMaterial({vertexColors:true,roughness:1,side:T.DoubleSide});
+  paint.onBeforeCompile=shader=>{
+    shader.uniforms.roadCondition={value:condition};
+    shader.vertexShader='attribute float surfaceRoughness; varying float sourceRoughness; varying vec3 panel;\n'+shader.vertexShader
+      .replace('#include <begin_vertex>','#include <begin_vertex>\nsourceRoughness=surfaceRoughness;panel=position;');
+    shader.fragmentShader='uniform vec3 roadCondition; varying float sourceRoughness; varying vec3 panel;\n'+shader.fragmentShader
+      .replace('#include <color_fragment>',`#include <color_fragment>
+        float skirt=1.-smoothstep(.20,.95,panel.y);
+        float grain=.58+.42*sin(panel.x*38.+panel.z*19.)*cos(panel.y*51.-panel.z*27.);
+        diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.38,.29,.17),skirt*grain*roadCondition.x*.65);
+        diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.16,.105,.06),skirt*grain*roadCondition.y*.83);`)
+      .replace('#include <roughnessmap_fragment>','#include <roughnessmap_fragment>\nroughnessFactor*=sourceRoughness*(1.-.25*roadCondition.z);');
+  };
+  return paint;
+}
 function loadPackTraffic(index){
   return trafficGeometry[index]??=decodeTraffic(trafficModels[index].mesh,sourceFinishes);
 }
@@ -37,7 +46,7 @@ function trafficChoice(slot,townIndex,alpine){
   return {model:trafficModels[index],ready:loadPackTraffic(index)};
 }
 
-export function createVillages(root,{region,trailCenter,terrain,riverBankDistance,paddyContains,cottage}){
+export function createVillages(root,{region,trailCenter,terrain,waterSurface=()=>-Infinity,riverBankDistance,paddyContains,cottage}){
   const locations=new Map();
   const names={country:['Mill End','Willowbank','Stonebridge','Lower Ashby'],ridge:['Pine Crossing','Cedar Gap','High Fell','Juniper Pass']};
   const cube=new T.BoxGeometry(),trim=new T.MeshLambertMaterial({color:0xffffff});
@@ -265,6 +274,8 @@ export function createVillages(root,{region,trailCenter,terrain,riverBankDistanc
       const car=new T.Group();car.name='Village traffic';group.add(car);
       car.userData={model:model.name,category:model.category,width:model.width,length:model.length,height:model.height};
       const state={car,model,route,length,distance:[.48,.53,.44,.22,.74,.66][i]*length,cruise:[7.8,5.0,6.2][slot],offset:new T.Vector2(),slide:new T.Vector2(),yawOffset:0,spin:0,lastImpact:-Infinity,damage:0,speed:0,halt:0,vx:0,vz:0,obstacle:{kind:'vehicle',model:model.name}};
+      state.condition=new T.Vector3();
+      const trafficPaint=trafficFinish(state.condition);disposable.push(trafficPaint);
       ready.then(geometry=>{
         const body=new T.Mesh(geometry,trafficPaint);body.name=model.name;body.castShadow=body.receiveShadow=true;car.add(body);
         state.body=body;state.lamps=installLamps(car,body,model);
@@ -275,7 +286,7 @@ export function createVillages(root,{region,trailCenter,terrain,riverBankDistanc
     root.add(group);
     return {town,group,obstacles,traffic,disposable,pavement};
   }
-  function update(time,x,z,lightLevel=0){
+  function update(time,x,z,lightLevel=0,weather){
     const town=nearest(z);
     if(Math.abs(z-town.center)>185 || Math.abs(x-trailCenter(z))>195){if(active)clear();return;}
     if(active?.town.key!==town.key){clear();active=build(town);}
@@ -299,8 +310,16 @@ export function createVillages(root,{region,trailCenter,terrain,riverBankDistanc
           Math.abs(dx*dir.z-dz*dir.x)<(other.model.width+s.model.width)*.42;
       });
       const yieldToPlayer=forward>0 && forward<s.model.length*.5+4.0+s.speed*1.3 && lateral<s.model.width*.5+1.15;
-      const target=s.halt>time || yieldToPlayer || lead?0:s.cruise*(1-.40*s.damage);
-      s.speed=T.MathUtils.damp(s.speed,target,target===0?8:2,dt);
+      const depth=Math.max(0,waterSurface(p.x,p.z,time)-terrain(p.x,p.z));
+      const waterDrag=1/(1+depth*(s.model.category==='truck'?1.7:2.6));
+      const wetGrip=1-.14*(weather?.wet??0);
+      const target=s.halt>time || yieldToPlayer || lead?0:s.cruise*(1-.40*s.damage)*waterDrag*wetGrip;
+      s.speed=T.MathUtils.damp(s.speed,target,(target===0?8:2)*wetGrip,dt);
+      const wet=weather?.wet??0,dirt=!isPaved(p.x,p.z) && depth<.045?s.speed*dt*.016:0;
+      const rinse=Math.exp(-dt*(Math.min(1,depth*1.8)+(weather?.rain??0)*.025));
+      s.condition.x=rinse*T.MathUtils.lerp(s.condition.x,1,1-Math.exp(-dirt*(1-wet)));
+      s.condition.y=rinse*T.MathUtils.lerp(s.condition.y,1,1-Math.exp(-dirt*wet));
+      s.condition.z=Math.min(1,wet+depth);
       s.distance=(s.distance+dt*s.speed)%length;
       const t=s.distance/length,v=loop.getPointAt(t),ahead=loop.getTangentAt(t);
       s.vx=ahead.x*s.speed;s.vz=ahead.z*s.speed;
