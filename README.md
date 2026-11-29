@@ -18,15 +18,16 @@ Use **Reset** to restart your drive, or **Recover vehicle** after a breakdown. T
 
 ## Asset credits
 
-The vehicle models are used under [Creative Commons Attribution 4.0](https://creativecommons.org/licenses/by/4.0/).
+The Sketchfab vehicle models are used under [Creative Commons Attribution 4.0](https://creativecommons.org/licenses/by/4.0/).
 
 | Model | Creator | Changes for Driveland |
 | --- | --- | --- |
 | [Toyota FJ Cruiser (GSJ15W) HQinterior 2010](https://sketchfab.com/3d-models/toyota-fj-cruiser-gsj15w-hqinterior-2010-393a83d4174a426aa086496985bd15ed) | Nieve5677 (@niev) | Optimized mesh, revised finishes, animated wheels, added snorkel |
-| [Toyota Hilux MK8](https://sketchfab.com/3d-models/toyota-hilux-mk8-3506250b7d1f4c14a9dbb78b1d3f581d) and [1987 Jeep Wrangler YJ](https://sketchfab.com/3d-models/jeep-wrangler-mk1yj-1987-fe6a76fe0b234b879f0f11c14ac0282b) | Nieve5677 (@niev) | Simplified meshes, adapted finishes, animated wheels |
+| [Toyota Hilux MK8](https://sketchfab.com/3d-models/toyota-hilux-mk8-3506250b7d1f4c14a9dbb78b1d3f581d) and [1987 Jeep Wrangler YJ](https://sketchfab.com/3d-models/jeep-wrangler-mk1yj-1987-fe6a76fe0b234b879f0f11c14ac0282b) | Nieve5677 (@niev) | Adapted for driving and village traffic with desktop and mobile meshes |
 | [Toyota Hilux 1983](https://sketchfab.com/3d-models/toyota-hilux-1983-d874f5e016fe41bd8461adb0c6d41ede) | elkarimeldino | Rescaled and rigged for driving |
-| [Toyota Corolla Sedan Regular 2020](https://sketchfab.com/3d-models/toyota-corolla-sedan-regular-2020-e595afd4ec5745a08f95cc5baeaa5ef0) | Nieve5677 | Optimized for traffic, adapted exterior finishes |
+| [Toyota Corolla Sedan Regular 2020](https://sketchfab.com/3d-models/toyota-corolla-sedan-regular-2020-e595afd4ec5745a08f95cc5baeaa5ef0) | Nieve5677 | Optimized sedan and marked patrol variant with roof lightbar |
 | [2020 Ford Transit](https://sketchfab.com/3d-models/2020-ford-transit-9801fbf49bfc456497495e45efa6df0c) | tonielpro520 | Optimized for traffic, adapted exterior finishes |
-| [39 Low Poly Vehicle Free](https://sketchfab.com/3d-models/39-low-poly-vehicle-free-9367540f55db4ab79fcad2f9fd4a45cd) | yelaman.arts | Selected, optimized, and oriented vehicles for village traffic |
+| [3D Bus](https://opengameart.org/content/3d-bus) | ajanhallinta ([CC0](https://creativecommons.org/publicdomain/zero/1.0/)) | Adapted scale and coach finishes |
+| [Truck](https://opengameart.org/content/truck) | MvdW ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)) | Extracted moving truck, optimized geometry and adapted finishes |
 
 The beach and trail surfaces use **Aerial Beach 01**, **Forest Floor**, **Gravel Road**, and **Aerial Grass Rock** from [Poly Haven](https://polyhaven.com/), released under [CC0](https://creativecommons.org/publicdomain/zero/1.0/).
