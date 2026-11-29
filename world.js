@@ -608,7 +608,7 @@ export function createTrails(scene,makeVillages){
   const villages=makeVillages?.(root,{region:()=>region,trailCenter,terrain:ruralHeight,waterSurface,riverBankDistance,paddyContains,cottage:life.cottageMesh});
   villageRoute=villages;
   const addScenery=createScenicLandmarks(gravel);
-  function populate(ix,iz){
+  function* populate(ix,iz){
     const group=new T.Group(),ox=ix*size,oz=iz*size;
     const nearbyAnchor=riverAnchor(oz);
     const fineGrid=Math.abs(ox-waterfallX(nearbyAnchor)-4)<size/2+14 && Math.abs(oz-nearbyAnchor+20)<size/2+30;
@@ -616,6 +616,7 @@ export function createTrails(scene,makeVillages){
     const pos=geo.attributes.position,norm=geo.attributes.normal;
     const profiles=new Float32Array(pos.count*4),shores=new Float32Array(pos.count),feeder=new Float32Array(pos.count*2);
     for(let i=0;i<pos.count;i++){
+      if(i%96===0)yield;
       const x=ox+pos.getX(i),z=oz+pos.getZ(i),field=paddyPlot(x,z,2);
       // Finer terrace geometry supplies the visible ground over these cells.
       const inset=field?.edge===undefined?0:.58*T.MathUtils.smoothstep(field.edge,-2,-.3);
@@ -635,6 +636,7 @@ export function createTrails(scene,makeVillages){
     geo.setAttribute('riverShore',new T.BufferAttribute(shores,1));
     geo.setAttribute('feederBed',new T.BufferAttribute(feeder,2));
     const ground=new T.Mesh(geo,earth);ground.receiveShadow=true;group.add(ground);
+    yield;
     const river=riverTile(ox,oz,size,stream);
     if(river)group.add(river);
     const tree=trees[region];
@@ -642,13 +644,17 @@ export function createTrails(scene,makeVillages){
     let owlPerch=null,perchScore=Infinity;
     const obstacles=[];let nt=0,nr=0;
     const townTile=[oz-size/2,oz,oz+size/2].some(z=>Math.abs(ox-trailCenter(z))<size/2+40 && villages?.reserves(trailCenter(z),z));
+    yield;
     const holding=townTile?null:life.populate(group,ix,iz,size,obstacles);
+    yield;
     const deer=townTile?null:life.woodland(group,ix,iz,size,obstacles);
+    yield;
     const scenic=addScenery(group,ix,iz,size,obstacles,holding,deer);
     function place(mesh,id,x,y,z,sx,sy,sz,angle){
       pose.position.set(x,y,z);pose.scale.set(sx,sy,sz);pose.rotation.set(0,angle,0);pose.updateMatrix();mesh.setMatrixAt(id,pose.matrix);
     }
     for(let i=0;i<150;i++){
+      if(i%32===0)yield;
       const r=k=>seed(ix,iz,i*19+k),x=(r(0)-.5)*size,z=(r(1)-.5)*size,wx=ox+x,wz=oz+z;
       const woods=landscape(wz).current===3,isTree=i<28 || i>=62;
       const feederBank=riverAxis(wx,nearbyAnchor)-riverRadius(wx,nearbyAnchor)-wz;
@@ -682,29 +688,70 @@ export function createTrails(scene,makeVillages){
         obstacles.push({x:wx,z:wz,r:b,top:h+.85*b,kind:'rock'});
       }
     }
-    const fieldGeometries=addPaddies(group,ix,iz,size);
+    const fieldGeometries=yield* addPaddies(group,ix,iz,size);
     if(!townTile){
+      yield;
       addFerns(group,ix,iz,size,holding,deer);
+      yield;
       landmarks(group,ix,iz,size,obstacles,holding);
+      yield;
       addVerge(group,ox,oz,size);
     }
     trunks.count=nt;leaves.count=nt;rocks.count=nr;
     for(const mesh of [trunks,leaves,rocks]){mesh.castShadow=mesh.receiveShadow=true;group.add(mesh);}
-    root.add(group);return {group,geo,obstacles,ix,iz,holding,deer,river,fieldGeometries,scenic,owlPerch};
+    return {group,geo,obstacles,ix,iz,holding,deer,river,fieldGeometries,scenic,owlPerch};
   }
   function remove(tile){tile.holding?.dispose();tile.deer?.dispose();tile.scenic?.dispose();root.remove(tile.group);tile.geo.dispose();tile.river?.geometry.dispose();for(const field of tile.fieldGeometries)field.dispose();for(const mesh of tile.group.children)if(mesh.isInstancedMesh)mesh.dispose();}
-  let last='';
+  let last='',pending=[],building=null;
+  function publish(tile,time,x,z,weather){
+    tile.holding?.update(time,x,z,null,weather);
+    tile.deer?.update(time,x,z,null,weather);
+    tiles.set(tile.ix+','+tile.iz,tile);
+    root.add(tile.group);
+  }
+  function finish(iterator){
+    let step;
+    do{step=iterator.next();}while(!step.done);
+    return step.value;
+  }
   function update(x,z,time=0,vehicle=null,windStrength=.35,trafficLights=0,weather){
     stream.uniforms.clock.value=time;
     stream.uniforms.ridge.value=Number(region==='ridge');
     birds.update(time,x,z,vehicle,weather,tiles.values());villages?.update(time,x,z,trafficLights,weather);
     for(const tile of tiles.values()){tile.holding?.update(time,x,z,vehicle,weather);tile.deer?.update(time,x,z,vehicle,weather);tile.scenic?.update(time,windStrength);}
     const ix=Math.floor(x/size+.5),iz=Math.floor(z/size+.5),key=ix+','+iz;
-    if(last===key)return;last=key;
-    for(const [k,t] of tiles)if(Math.abs(ix-t.ix)>2||Math.abs(iz-t.iz)>2){remove(t);tiles.delete(k);}
-    for(let j=iz-2;j<=iz+2;j++)for(let i=ix-2;i<=ix+2;i++){const k=i+','+j;if(!tiles.has(k))tiles.set(k,populate(i,j));}
+    if(last!==key){
+      last=key;pending=[];
+      for(const [k,t] of tiles)if(Math.abs(ix-t.ix)>2||Math.abs(iz-t.iz)>2){remove(t);tiles.delete(k);}
+      for(let j=iz-2;j<=iz+2;j++)for(let i=ix-2;i<=ix+2;i++){
+        const key=i+','+j;
+        if(!tiles.has(key) && key!==building?.key)pending.push({i,j,key});
+      }
+      pending.sort((a,b)=>Math.hypot(a.i*size-x,a.j*size-z)-Math.hypot(b.i*size-x,b.j*size-z));
+    }
+    const deadline=performance.now()+2;
+    while(building||pending.length){
+      if(!building){building=pending.shift();building.steps=populate(building.i,building.j);}
+      const step=building.steps.next();
+      if(step.done){
+        if(Math.abs(ix-building.i)<=2 && Math.abs(iz-building.j)<=2)publish(step.value,time,x,z,weather);
+        else remove(step.value);
+        building=null;
+        break;
+      }
+      if(performance.now()>=deadline)break;
+    }
   }
-  function select(active){villages?.clear();birds.select(active);for(const t of tiles.values())remove(t);tiles.clear();last='';root.visible=active;mountain.value=Number(region==='ridge');if(active)update(0,0);}
+  function select(active){
+    villages?.clear();birds.select(active);
+    if(building){remove(finish(building.steps));building=null;}
+    for(const t of tiles.values())remove(t);
+    tiles.clear();pending=[];last='';root.visible=active;mountain.value=Number(region==='ridge');
+    if(active){
+      for(let j=-1;j<=1;j++)for(let i=-1;i<=1;i++)publish(finish(populate(i,j)),0,0,0);
+      update(0,0);
+    }
+  }
   function collide(body,radius,hit){
     villages?.collide(body,radius,hit);
     const ix=Math.floor(body.x/size+.5),iz=Math.floor(body.z/size+.5);
@@ -1520,7 +1567,7 @@ function createRuralBirds(scene){
   }
 
   const habitats=createFlyingHabitats(scene);
-  const perCell=3,maxBirds=9*perCell;
+  const perCell=3,maxBirds=25*perCell;
   const points=new Float32Array(maxBirds*colors.length);
   const attributes=new T.BufferGeometry();
   const positions=new T.BufferAttribute(points,3).setUsage(T.DynamicDrawUsage);
@@ -1536,7 +1583,7 @@ function createRuralBirds(scene){
     const flight=(weather?.daylight??1)*(1-(weather?.rain??0));
     let cursor=0;
     const cellX=Math.round(x/cellSize),cellZ=Math.round(z/cellSize);
-    for(let iz=cellZ-1;iz<=cellZ+1;iz++)for(let ix=cellX-1;ix<=cellX+1;ix++){
+    for(let iz=cellZ-2;iz<=cellZ+2;iz++)for(let ix=cellX-2;ix<=cellX+2;ix++){
       const seed=ix*129.7+iz*397.3+(region==='ridge'?11:3);
       const az=iz*cellSize+(random(seed+1)-.5)*21;
       const track=trailCenter(az);
@@ -1544,14 +1591,15 @@ function createRuralBirds(scene){
       const ax=field+(Math.abs(trackOffset)<30?Math.max(-29,Math.min(29,trackOffset+(random(seed+2)>.5?13:-13))):0);
       for(let i=0;i<perCell;i++){
         const variation=random(seed+4+i);
-        if(flight<.16+.55*variation)continue;
+        const activity=T.MathUtils.smoothstep(flight,.12+.50*variation,.22+.50*variation);
+        if(!activity)continue;
         const phase=t*(.43+.12*variation)+variation*6.28;
         const radius=10+7*variation, wave=phase*2+.8*i;
         const px=ax+radius*Math.cos(phase)+2*Math.sin(wave);
         const pz=az+(7+2*i)*Math.sin(phase)+i*2;
         const distance=Math.hypot(px-x,pz-z);
         if(distance>=82)continue;
-        const scale=Math.min(1,(82-distance)/15)*(.82+variation*.18);
+        const scale=activity*Math.min(1,(82-distance)/15)*(.82+variation*.18);
         const py=ruralHeight(px,pz)+(region==='ridge'?9:6)+i+.9*Math.sin(wave+.7);
         const dx=-radius*Math.sin(phase)+4*Math.cos(wave),dz=(7+2*i)*Math.cos(phase);
         const inv=1/Math.hypot(dx,dz),sinYaw=dx*inv,cosYaw=dz*inv;
@@ -2256,7 +2304,7 @@ function createPaddies(clock){
   plant.setAttribute('color',new T.Float32BufferAttribute(bladeColors,3));plant.setIndex(bladeFaces);plant.computeVertexNormals();
   const crop=new T.MeshLambertMaterial({vertexColors:true,side:T.DoubleSide});
   crop.onBeforeCompile=windInLeaves;
-  return function(group,ix,iz,size){
+  return function*(group,ix,iz,size){
     const generated=[],ox=ix*size,oz=iz*size,centre=paddyCentre(oz);
     if(region!=='country'||Math.floor(centre/size+.5)!==iz || landscape(centre).current===3)return generated;
     const side=paddySide(centre),pose=new T.Object3D();
@@ -2278,6 +2326,7 @@ function createPaddies(clock){
       }
       const widthSteps=32,lengthSteps=76;
       for(let j=0;j<=lengthSteps;j++)for(let i=0;i<=widthSteps;i++){
+        if(i===0 && j%4===0)yield;
         const dz=(extent+1.6)*(2*j/lengthSteps-1),offset=6.5*(2*i/widthSteps-1);
         const p=point(offset,dz,level),edge=Math.min(5.3-Math.abs(offset),extent-Math.abs(dz));
         const wx=ox+p[0],wz=oz+p[2],sod=1-T.MathUtils.smoothstep(Math.abs(edge),.16,1.22);
@@ -2292,6 +2341,7 @@ function createPaddies(clock){
         }
       }
       for(let row=0;row<12;row++){
+        yield;
         for(let j=0;;j++){
           const salt=k*359+row*71+j*7+centre,dz=-extent+1.7+(row%2)*.27+j*.63+.084*(random(salt)-.5);
           if(dz>extent-1.55)break;

@@ -74,21 +74,24 @@ export function createVillages(root,{region,trailCenter,terrain,waterSurface=()=
   const headLens=new T.MeshBasicMaterial({color:0xffedce,toneMapped:false});
   const tailLens=new T.MeshBasicMaterial({color:0xff3024,toneMapped:false});
   const amberLens=new T.MeshBasicMaterial({color:0xffa625,toneMapped:false});
+  const lampDepths=new WeakMap();
   function installLamps(car,body,model){
     const fixtures=new T.Group();fixtures.name='Running lights';car.add(fixtures);
     const hazards=new T.Group();hazards.name='Hazard lights';hazards.visible=false;car.add(hazards);
     const {length,width,height,category}=model;
     const ray=new T.Raycaster();
     // Fit each lens to the actual bodywork, including recessed and sloping noses.
-    body.geometry.computeBoundingBox();
+    if(!body.geometry.boundingBox)body.geometry.computeBoundingBox();
+    let depths=lampDepths.get(body.geometry);
+    if(!depths){depths=[];lampDepths.set(body.geometry,depths);}
+    let index=0;
     const bounds=body.geometry.boundingBox;
     for(const front of [true,false])for(const side of [-1,1]){
       const sign=front?-1:1;
       const x=side*width*.35,y=Math.min(height*(front?.46:.49),category==='truck'?1.15:.99);
       const outer=front?bounds.min.z:bounds.max.z;
       ray.set(new T.Vector3(x,y,outer+sign),new T.Vector3(0,0,-sign));
-      const surface=ray.intersectObject(body,false)[0];
-      const z=surface?surface.point.z:outer;
+      const z=depths[index]??=(ray.intersectObject(body,false)[0]?.point.z??outer);index++;
       const lamp=new T.Mesh(lens,front?headLens:tailLens);
       lamp.position.set(x,y,z+sign*.035);
       lamp.scale.set(width*.064,.07,.075);fixtures.add(lamp);
@@ -137,15 +140,18 @@ export function createVillages(root,{region,trailCenter,terrain,waterSurface=()=
   function nameAt(z){
     const town=nearest(z);return z>town.center-town.north+5 && z<town.center+town.south-5?town.name:'';
   }
-  function clear(){
-    if(active){
-      root.remove(active.group);
-      for(const item of active.disposable)item.dispose();
-      active=null;
-    }
-    previousTime=null;
+  let preparing=null,fresh=true,lastX,lastZ;
+  const retired=new Set();
+  function release(town){
+    root.remove(town.group);town.group.userData.released=true;
+    for(const item of town.disposable)item.dispose();
   }
-  function build(town){
+  function clear(){
+    if(active)release(active);
+    for(const town of retired)release(town);
+    retired.clear();active=null;preparing=null;fresh=true;previousTime=null;
+  }
+  function* build(town){
     const group=new T.Group(),disposable=[],obstacles=[],details=[];group.name=town.name;
     const center=town.center,alpine=region()==='ridge';
     const point=(cross,along)=>{const z=center+along;return new T.Vector3(trailCenter(z)+cross,0,z);};
@@ -165,10 +171,11 @@ export function createVillages(root,{region,trailCenter,terrain,waterSurface=()=
           }
       }
     }
-    function stripe(curve,width,color,lift=.068,approach=false){
+    function* stripe(curve,width,color,lift=.068,approach=false){
       const n=Math.ceil(curve.getLength()/.98),cols=Math.ceil(width*2),shade=new T.Color(color);
       const side=new T.Vector3(),first=roadPos.length/3;
       for(let i=0;i<=n;i++){
+        if(i%16===0)yield;
         const t=i/n,p=curve.getPointAt(t),dir=curve.getTangentAt(t);
         side.set(-dir.z,0,dir.x).normalize();
         const grain=.96+.045*Math.sin(p.z*13+p.x*5.2);
@@ -198,10 +205,10 @@ export function createVillages(root,{region,trailCenter,terrain,waterSurface=()=
     const main=curve(mainPoints);
     const sideStreet=curve([[0,35],[-5,40],[-13,41],[-20,36],[-22,27],[-22,0],[-22,-27],[-18,-37],[-10,-41],[-4,-38],[0,-33]]);
     registerStreet(main,3.5,true);registerStreet(sideStreet,2.45,false);
-    stripe(main,4.0,alpine?0x827768:0x897962,.068,true);
-    stripe(main,3.50,alpine?0x686563:0x666565,.11,true);
-    stripe(sideStreet,2.85,0x958a78,.15);stripe(sideStreet,2.45,0x797571,.18);
-    for(let along=16-town.north;along<town.south-17;along+=9)stripe(curve([[0,along],[0,along+3.0]]),.052,0xc9c4a6,.22);
+    yield* stripe(main,4.0,alpine?0x827768:0x897962,.068,true);
+    yield* stripe(main,3.50,alpine?0x686563:0x666565,.11,true);
+    yield* stripe(sideStreet,2.85,0x958a78,.15);yield* stripe(sideStreet,2.45,0x797571,.18);
+    for(let along=16-town.north;along<town.south-17;along+=9)yield* stripe(curve([[0,along],[0,along+3.0]]),.052,0xc9c4a6,.22);
     const houseRows=[[-11,-19],[-11,1],[-11,22],[11,-31],[12,-12],[10,9],[12,29],[-32,-13],[-32,12]];
     for(const sign of [-1,1]){
       for(let d=46;d<(sign<0?town.north:town.south)-3;d+=13){
@@ -218,6 +225,7 @@ export function createVillages(root,{region,trailCenter,terrain,waterSurface=()=
       details.push([pose.matrix.clone(),color.set(tint).clone()]);
     }
     for(const [i,[across,along]] of houseRows.entries()){
+      yield;
       const p=point(across,along),front=across>0 || (i<9 && across===-11)?-1:1;
       const street=i<9 && (across< -15 || across===-11)?-22:0;
       const yaw=front*Math.PI/2+(i%3-1)*.095;
@@ -226,7 +234,7 @@ export function createVillages(root,{region,trailCenter,terrain,waterSurface=()=
       home.scale.setScalar(.84+(i%3)*.07);home.castShadow=home.receiveShadow=true;group.add(home);
       for(const dz of [-2.4,0,2.4])for(const dx of [-1.45,1.45])
         obstacles.push({x:p.x+dx,z:p.z+dz,r:1.46,top:foundation+4.8,kind:'house'});
-      stripe(curve([[across+front*3.2,along],[street+(across>street?2.7:-2.7),along]]),.86,0xb8ae98,.135);
+      yield* stripe(curve([[across+front*3.2,along],[street+(across>street?2.7:-2.7),along]]),.86,0xb8ae98,.135);
       // Split garden boundaries at the driveway so the front doors stay accessible.
       for(const sign of [-1,1]){
         const fence=point(across+front*4.75,along+sign*3.45),base=terrain(fence.x,fence.z);
@@ -277,6 +285,7 @@ export function createVillages(root,{region,trailCenter,terrain,waterSurface=()=
       state.condition=new T.Vector3();
       const trafficPaint=trafficFinish(state.condition);disposable.push(trafficPaint);
       ready.then(geometry=>{
+        if(group.userData.released)return;
         const body=new T.Mesh(geometry,trafficPaint);body.name=model.name;body.castShadow=body.receiveShadow=true;car.add(body);
         state.body=body;state.lamps=installLamps(car,body,model);
         state.lamps.fixtures.visible=false;
@@ -288,10 +297,40 @@ export function createVillages(root,{region,trailCenter,terrain,waterSurface=()=
   }
   function update(time,x,z,lightLevel=0,weather){
     const town=nearest(z);
-    if(Math.abs(z-town.center)>185 || Math.abs(x-trailCenter(z))>195){if(active)clear();return;}
-    if(active?.town.key!==town.key){clear();active=build(town);}
+    if(lastX!==undefined && Math.hypot(x-lastX,z-lastZ)>180)clear();
+    lastX=x;lastZ=z;
+    const near=Math.abs(z-town.center)<230 && Math.abs(x-trailCenter(z))<230;
+    if(active && (!near || active.town.key!==town.key)){retired.add(active);active=null;}
+    if(preparing && (!near || preparing.key!==town.key))preparing=null;
+    if(near && !active){
+      for(const old of retired)if(old.town.key===town.key){active=old;retired.delete(old);break;}
+      if(!active){
+        preparing??={key:town.key,steps:build(town)};
+        const deadline=performance.now()+1.5;
+        do{
+          const step=preparing.steps.next();
+          if(step.done){
+            active=step.value;preparing=null;
+            if(!fresh)for(const s of active.traffic){
+              const p=s.route.getPointAt(s.distance/s.length);
+              if(Math.hypot(p.x-x,p.z-z)<100)s.distance=(s.distance+s.length*.5)%s.length;
+              s.awaitArrival=true;s.car.visible=false;
+            }
+            break;
+          }
+        }while(fresh || performance.now()<deadline);
+      }
+    }
     const dt=previousTime===null?0:Math.max(0,Math.min(.1,time-previousTime));previousTime=time;clock=time;
-    const {traffic}=active;
+    fresh=false;
+    if(active)advance(active,time,x,z,lightLevel,weather,dt);
+    for(const town of retired){
+      if(!town.traffic.some(s=>s.car.visible && Math.hypot(s.car.position.x-x,s.car.position.z-z)<110)){
+        release(town);retired.delete(town);
+      }else advance(town,time,x,z,lightLevel,weather,dt);
+    }
+  }
+  function advance({traffic},time,x,z,lightLevel,weather,dt){
     for(const s of traffic){
       const {route:loop,length}=s;
       if(s.lamps){
@@ -300,7 +339,12 @@ export function createVillages(root,{region,trailCenter,terrain,waterSurface=()=
         s.lamps.beam.intensity=52*lightLevel;
         s.lamps.hazards.visible=time<s.halt && (time-s.lastImpact)%1<.5;
       }
-      const u=(s.distance%length)/length,p=loop.getPointAt(u),dir=loop.getTangentAt(u);
+      const u=Math.min(1,s.distance/length),p=loop.getPointAt(u),dir=loop.getTangentAt(u);
+      if(s.distance>length){
+        const offset=p.x-trailCenter(p.z);
+        p.z+=Math.sign(dir.z)*(s.distance-length);p.x=trailCenter(p.z)+offset;
+      }
+      if(s.awaitArrival && s.body && Math.hypot(p.x-x,p.z-z)>85){s.awaitArrival=false;s.car.visible=true;}
       const dx=x-p.x,dz=z-p.z,forward=dx*dir.x+dz*dir.z,lateral=Math.abs(dx*dir.z-dz*dir.x);
       const lead=traffic.some(other=>{
         if(other===s)return false;
@@ -320,8 +364,17 @@ export function createVillages(root,{region,trailCenter,terrain,waterSurface=()=
       s.condition.x=rinse*T.MathUtils.lerp(s.condition.x,1,1-Math.exp(-dirt*(1-wet)));
       s.condition.y=rinse*T.MathUtils.lerp(s.condition.y,1,1-Math.exp(-dirt*wet));
       s.condition.z=Math.min(1,wet+depth);
-      s.distance=(s.distance+dt*s.speed)%length;
-      const t=s.distance/length,v=loop.getPointAt(t),ahead=loop.getTangentAt(t);
+      s.distance+=dt*s.speed;
+      if(s.distance>=length && Math.hypot(x-p.x,z-p.z)>100){
+        const entry=loop.getPointAt(0);
+        if(Math.hypot(x-entry.x,z-entry.z)>100)s.distance=0;
+      }
+      const t=Math.min(1,s.distance/length),v=loop.getPointAt(t),ahead=loop.getTangentAt(t);
+      if(s.distance>length){
+        const offset=v.x-trailCenter(v.z),sign=Math.sign(ahead.z);
+        v.z+=sign*(s.distance-length);v.x=trailCenter(v.z)+offset;
+        ahead.set(trailCenter(v.z+sign)-trailCenter(v.z),0,sign).normalize();
+      }
       s.vx=ahead.x*s.speed;s.vz=ahead.z*s.speed;
       s.slide.multiplyScalar(Math.exp(-2.2*dt));s.offset.addScaledVector(s.slide,dt);
       s.spin*=Math.exp(-3.1*dt);s.yawOffset+=s.spin*dt;
@@ -340,7 +393,10 @@ export function createVillages(root,{region,trailCenter,terrain,waterSurface=()=
     }
   }
   function collide(body,radius,hit){
-    if(!active)return;
+    if(active)collideTown(active,body,radius,hit);
+    for(const town of retired)collideTown(town,body,radius,hit);
+  }
+  function collideTown(active,body,radius,hit){
     function contact(x,z,r,top,obstacle,vx=0,vz=0){
       if(body.bottom>top)return false;
       const dx=body.x-x,dz=body.z-z,d=Math.hypot(dx,dz),overlap=radius+r-d;
@@ -353,7 +409,7 @@ export function createVillages(root,{region,trailCenter,terrain,waterSurface=()=
     }
     for(const o of active.obstacles)contact(o.x,o.z,o.r,o.top,o);
     for(const s of active.traffic){
-      if(!s.car.children.length)continue;
+      if(!s.car.visible || !s.car.children.length)continue;
       const p=s.car.position,halfLength=s.model.length*.5,halfWidth=s.model.width*.48;
       const dx=body.x-p.x,dz=body.z-p.z;
       if(Math.hypot(dx,dz)>radius+Math.hypot(halfLength,halfWidth))continue;
@@ -396,10 +452,13 @@ export function createVillages(root,{region,trailCenter,terrain,waterSurface=()=
     return nearby?.some(p=>(p.x-x)**2+(p.z-z)**2<p.r2)??false;
   }
   function visitTrafficWheels(x,z,visit){
-    if(!active)return;
+    if(active)visitTown(active,x,z,visit);
+    for(const town of retired)visitTown(town,x,z,visit);
+  }
+  function visitTown(active,x,z,visit){
     for(const s of active.traffic){
       const p=s.car.position;
-      if(!s.body || Math.hypot(x-p.x,z-p.z)>65 || Math.hypot(s.vx,s.vz)<.65)continue;
+      if(!s.car.visible || !s.body || Math.hypot(x-p.x,z-p.z)>65 || Math.hypot(s.vx,s.vz)<.65)continue;
       const c=Math.cos(s.car.rotation.y),a=Math.sin(s.car.rotation.y);
       for(let i=0;i<4;i++){
         const side=i%2?1:-1,across=side*s.model.width*.39,along=(i<2?-1:1)*s.model.length*.32;
