@@ -748,7 +748,7 @@ export function createTrails(scene,makeVillages){
       body.vx-=1.15*vn*nx;body.vz-=1.15*vn*nz;hit(o.x+nx*o.r,o.z+nz*o.r,nx,nz,-vn*.1,o,false);
     }
   }
-  return {select,update,collide,followDriver};
+  return {select,update,collide,followDriver,isPaved:(x,z)=>villages?.isPaved(x,z)??false};
 }
 // Tufts follow the outside of the tire lanes and break up the verge silhouette.
 function createTrailVerge(){

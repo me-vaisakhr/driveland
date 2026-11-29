@@ -71,7 +71,7 @@ export function createSUV(model='fj') {
           const t=tires[w],rinse=Math.min(1,Math.max(0,(t.depth-(band?.78:.08))/.45));
           const retain=Math.exp(-rinse*dt*.95);
           dust[i]*=retain;mud[i]*=retain;
-          if(airborne || travel[w]<=-.139 || t.depth>.045)continue;
+          if(airborne || travel[w]<=-.139 || t.depth>.045 || t.paved)continue;
           const pickup=distance*(1+Math.min(3,slip/20))*(band?.004:.021);
           dust[i]+=(1-dust[i])*(1-Math.exp(-pickup*(1-t.moisture)));
           mud[i]+=(1-mud[i])*(1-Math.exp(-pickup*t.moisture));

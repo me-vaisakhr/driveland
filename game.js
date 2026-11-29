@@ -146,18 +146,20 @@ function effects(dt,tires){washTracks();const x=car.x/10,z=car.y/10;let current=
   current.push(touching?{x:tx,y:ty,z:tz}:null);
   if(!touching)continue;
   const old=previous?.[i-2],covered=tire.depth>.001;
-  if(old&&!covered){const dx=tx-old.x,dz=tz-old.z,len=Math.hypot(dx,dz);if(len>.012&&len<3){at.set((tx+old.x)/2,terrainHeight((tx+old.x)/2,(tz+old.z)/2)+.045,(tz+old.z)/2);rot.setFromAxisAngle(T.Object3D.DEFAULT_UP,Math.atan2(dx,dz));scale.set(1,1,len+.03);mat.compose(at,rot,scale);trackMesh.setMatrixAt(trackIndex,mat);exposedTracks.delete(trackIndex);if(!rural && at.x>=coast(at.z)-5.6)exposedTracks.set(trackIndex,{x:at.x,z:at.z});trackMesh.setColorAt(trackIndex,trackColor.set(rural?0x67543a:coast(tz)-tx<7?0x514736:0x8d7550));trackMesh.instanceColor.needsUpdate=true;trackIndex=(trackIndex+1)%maxTracks;trackCount=Math.min(maxTracks,trackCount+1)}}if(speed>15){
+  if(old&&!covered&&!tire.paved){const dx=tx-old.x,dz=tz-old.z,len=Math.hypot(dx,dz);if(len>.012&&len<3){at.set((tx+old.x)/2,terrainHeight((tx+old.x)/2,(tz+old.z)/2)+.045,(tz+old.z)/2);rot.setFromAxisAngle(T.Object3D.DEFAULT_UP,Math.atan2(dx,dz));scale.set(1,1,len+.03);mat.compose(at,rot,scale);trackMesh.setMatrixAt(trackIndex,mat);exposedTracks.delete(trackIndex);if(!rural && at.x>=coast(at.z)-5.6)exposedTracks.set(trackIndex,{x:at.x,z:at.z});trackMesh.setColorAt(trackIndex,trackColor.set(rural?0x67543a:coast(tz)-tx<7?0x514736:0x8d7550));trackMesh.instanceColor.needsUpdate=true;trackIndex=(trackIndex+1)%maxTracks;trackCount=Math.min(maxTracks,trackCount+1)}}if(speed>15){
   const slip=Math.abs(car.vx*Math.cos(car.a)+car.vy*Math.sin(car.a));
   const drifting=keys[' '] || slip>16;
   if(covered)continue;
-  const rate=(drifting?110:24)*Math.min(1,speed/55);
+  const wetness=tire.surfaceWetness;
+  if(tire.paved && wetness<.12)continue;
+  const rate=(drifting?110:24)*Math.min(1,speed/55)*(tire.paved?wetness:.45+.55*(1-wetness));
   for(let k=0,n=Math.floor(rate*dt+Math.random());k<n;k++){
-    const damp=Math.random()<tire.moisture;
-    if(damp && !drifting)continue;
-    spawn(tx,ty+.06,tz,false);
+    const damp=Math.random()<Math.max(tire.moisture,wetness);
+    if(damp && !drifting && wetness<.45)continue;
+    spawn(tx,ty+.06,tz,tire.paved);
     const grain=particles[particles.length-1];
-    grain.damp=damp;
-    if(damp){grain.size=.08+Math.random()*.1;grain.life=.45;}
+    grain.damp=damp && !tire.paved;
+    if(damp){grain.size=.08+Math.random()*.1;grain.life=.45;grain.vy=.35+Math.random()*.8;}
     if(drifting){
       grain.vx+=side*Math.cos(car.a)*(1+Math.random()*2)-car.vx*.012;
       grain.vz+=side*Math.sin(car.a)*(1+Math.random()*2)-car.vy*.012;
@@ -580,6 +582,12 @@ function render(now){const dt=Math.min((now-last)/1000,.035)||.016;last=now;cons
   const falling=airborne?-jumpVelocity:0;advanceCar(dt/steps);
   if(falling>3.5 && !airborne)audio?.event('crash',falling/15);
 }const {tires}=wheelSupport(time);
+const rainWetness=T.MathUtils.smoothstep(Math.max(climate.state.rain*2,climate.state.wet),.025,.30);
+for(const tire of tires){
+  tire.surfaceWetness=rainWetness;
+  tire.moisture=Math.max(tire.moisture,rainWetness);
+  tire.paved=rural && trails.isPaved(tire.x,tire.z);
+}
 suv.soil(dt,tires,wheelTravel,speed,Math.abs(car.vx*Math.cos(car.a)+car.vy*Math.sin(car.a)),airborne);
 spray(dt,tires);effects(dt,tires)}suv.updateDents();updateChips(dt);if(!rural){scenery.update(dt);props.update(dt,time,car);world.uniforms.uTime.value=time;world.uniforms.uCar.value.set(car.x/10,car.y/10);world.uniforms.uSpeed.value=speed;updateGulls(dt);} }
 const x=car.x/10,z=car.y/10;const initial=previousFloor===null?wheelSupport(time):null;
