@@ -12,10 +12,28 @@ const hours={morning:8,afternoon:14,evening:18.35,night:23};
 
 export function createWeather(scene,sun,hemi,renderer,mobile=false){
   const count=mobile?760:2200,geometry=new T.BufferGeometry(),positions=new Float32Array(count*6);
-  const seeds=Array.from({length:count},()=>[Math.random()*100,Math.random()*100,Math.random()*30,Math.random()]);
-  const attribute=new T.BufferAttribute(positions,3).setUsage(T.DynamicDrawUsage);
-  geometry.setAttribute('position',attribute);
-  const drops=new T.LineSegments(geometry,new T.LineBasicMaterial({color:0xd0e4ef,transparent:true,opacity:0,depthWrite:false}));
+  const tips=new Float32Array(count*2);
+  for(let i=0;i<count;i++){
+    const start=i*6;
+    positions[start]=positions[start+3]=Math.random()*100;
+    positions[start+1]=positions[start+4]=Math.random()*30;
+    positions[start+2]=positions[start+5]=Math.random()*100;
+    tips[i*2+1]=.35+Math.random()*.48;
+  }
+  geometry.setAttribute('position',new T.BufferAttribute(positions,3));
+  geometry.setAttribute('tip',new T.BufferAttribute(tips,1));
+  const rainMotion={value:new T.Vector4()},rainCenter={value:new T.Vector3()};
+  const dropMaterial=new T.LineBasicMaterial({color:0xd0e4ef,transparent:true,opacity:0,depthWrite:false});
+  dropMaterial.onBeforeCompile=shader=>{
+    Object.assign(shader.uniforms,{rainMotion,rainCenter});
+    shader.vertexShader='attribute float tip; uniform vec4 rainMotion; uniform vec3 rainCenter;\n'+shader.vertexShader.replace('#include <begin_vertex>',`
+      float h=mod(position.y-rainMotion.x,30.);
+      vec2 drift=vec2(rainMotion.y-h*rainMotion.z*.43,rainMotion.y*.23-h*rainMotion.z*.1);
+      vec2 ground=rainCenter.xz+mod(position.xz-rainCenter.xz+drift,100.)-50.;
+      float len=tip*(1.+rainMotion.w);
+      vec3 transformed=vec3(ground.x-len*rainMotion.z*.43,rainCenter.y-5.+h+len,ground.y-len*rainMotion.z*.1);`);
+  };
+  const drops=new T.LineSegments(geometry,dropMaterial);
   drops.frustumCulled=false;drops.renderOrder=5;scene.add(drops);
   const boltGeom=new T.BufferGeometry(),boltPositions=new Float32Array(12*3);
   boltGeom.setAttribute('position',new T.BufferAttribute(boltPositions,3));
@@ -32,7 +50,7 @@ export function createWeather(scene,sun,hemi,renderer,mobile=false){
   const scratch=new T.Color();
   const state={daylight:1,wind:.12,rain:0,cloud:.04,wet:0,label:'Morning · Sunny',hour:9};
   let clock=9,front='sunny',nextFront=26,nextStrike=0,flash=0,thunderAt=-1;
-  let weatherMode='auto',timeMode='auto',lastVehicle=null,drift=0,elapsed=0;
+  let weatherMode='auto',timeMode='auto',lastVehicle=null,drift=0,fall=0,elapsed=0;
 
   function update(dt,x,y,z,vehicle,terrain,audio){
     elapsed+=dt;const time=elapsed;
@@ -87,18 +105,10 @@ export function createWeather(scene,sun,hemi,renderer,mobile=false){
     lamps.forEach((lamp,i)=>{lamp.intensity=vehicle.headlightBroken(i)?0:(1-day)*52+state.rain*7;});
     drops.visible=state.rain>.009;
     if(drops.visible){
-      const n=Math.ceil(count*state.rain),fallSpeed=13+9*state.rain;
-      const wrap=(v,span)=>v-Math.floor(v/span)*span;
-      for(let i=0;i<n;i++){
-        const [sx,sz,sy,jitter]=seeds[i],h=wrap(sy-time*fallSpeed,30);
-        const px=x+wrap(sx-x+drift-h*state.wind*.43,100)-50;
-        const pz=z+wrap(sz-z+drift*.23-h*state.wind*.1,100)-50;
-        const py=y-5+h,len=(.35+jitter*.48)*(1+state.rain);
-        const k=6*i;
-        positions[k]=px;positions[k+1]=py;positions[k+2]=pz;
-        positions[k+3]=px-len*state.wind*.43;positions[k+4]=py+len;positions[k+5]=pz-len*state.wind*.1;
-      }
-      geometry.setDrawRange(0,n*2);attribute.clearUpdateRanges();attribute.addUpdateRange(0,n*6);attribute.needsUpdate=true;
+      fall=(fall+dt*(13+9*state.rain))%30;
+      rainMotion.value.set(fall,drift,state.wind,state.rain);
+      rainCenter.value.set(x,y,z);
+      geometry.setDrawRange(0,Math.ceil(count*state.rain)*2);
       drops.material.opacity=.2+.26*state.rain;
     }
     audio?.updateWeather(state.rain,state.wind,false);

@@ -19,23 +19,30 @@ export function createPuddles(scene,terrain,water,trail,coast,isPaved){
         #include <colorspace_fragment>
       }`});
   const mesh=new T.Mesh(new T.BufferGeometry(),material);mesh.name='Rain puddles';mesh.renderOrder=2;scene.add(mesh);
-  let basins=[],key='',fill=0;
+  let basins=[],key='',fill=0,job=null,regionKey='',cache=new Map();
   const random=n=>{const v=Math.sin(n*12.9898)*43758.5453;return v-Math.floor(v);};
-  function rebuild(x,z,region){
+  function* rebuild(x,z,region){
     const row=Math.floor(z/16),col=Math.floor(x/24);
-    const positions=[],uv=[],seeds=[],indices=[];basins=[];
+    const positions=[],uv=[],seeds=[],indices=[],nextBasins=[],nextCache=new Map();
     function basin(cx,cz,rx,rz,seed){
+      const id=cx+","+cz;
       if(region==='coast' && cx+rx>coast(cz)-10)return;
       if(Number.isFinite(water(cx,cz,0)))return;
       const slope=Math.hypot(terrain(cx+1,cz)-terrain(cx-1,cz),terrain(cx,cz+1)-terrain(cx,cz-1))*.5;
       if(slope>.25)return;
       const phase=random(seed+94)*6.28,paved=region!=='coast'&&isPaved(cx,cz);
       const lift=paved?.22:.065;
-      basins.push({x:cx,z:cz,rx,rz,phase,lift});
-      const base=positions.length/3,steps=8;
+      nextBasins.push({x:cx,z:cz,rx,rz,phase,lift});
+      const base=positions.length/3,steps=6;
+      let heights=cache.get(id);
+      if(!heights){
+        heights=[];
+        for(let j=0;j<=steps;j++)for(let i=0;i<=steps;i++)heights.push(terrain(cx+rx*(2.4*i/steps-1.2),cz+rz*(2.4*j/steps-1.2)));
+      }
+      nextCache.set(id,heights);
       for(let j=0;j<=steps;j++)for(let i=0;i<=steps;i++){
         const u=2.4*i/steps-1.2,v=2.4*j/steps-1.2,px=cx+rx*u,pz=cz+rz*v;
-        positions.push(px,terrain(px,pz)+lift,pz);uv.push(u,v);seeds.push(phase);
+        positions.push(px,heights[j*(steps+1)+i]+lift,pz);uv.push(u,v);seeds.push(phase);
         if(i&&j){const b=base+j*(steps+1)+i,a=b-steps-1;indices.push(a-1,b-1,a,a,b-1,b);}
       }
     }
@@ -43,24 +50,30 @@ export function createPuddles(scene,terrain,water,trail,coast,isPaved){
       const seed=r*41+(region==='ridge'?17:4),cz=r*16+random(seed+1)*7;
       const road=region==='coast'?coast(cz)-21:trail(cz);
       basin(road+(random(seed+2)-.5)*3.8,cz,1.45+random(seed+3)*1.5,1.7+2.1*random(seed+4),seed);
+      yield;
       for(let c=col-4;c<=col+4;c++){
         const n=seed+c*113,px=(c+random(n+11))*24;
         if(random(n+16)<.52||Math.abs(px-road)<5)continue;
-        basin(px,cz+random(n+9)*6,1.1+random(n+21)*1.5,1.6+random(n+32)*2,n);
+        basin(px,cz+random(n+9)*6,1.1+random(n+21)*1.5,1.6+random(n+32)*2,n);yield;
       }
     }
     const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(positions,3));
     g.setAttribute('uv',new T.Float32BufferAttribute(uv,2));g.setAttribute('seed',new T.Float32BufferAttribute(seeds,1));
-    g.setIndex(indices);mesh.geometry.dispose();mesh.geometry=g;
+    g.setIndex(indices);mesh.geometry.dispose();mesh.geometry=g;basins=nextBasins;cache=nextCache;
   }
   function update(dt,time,x,z,region,weather){
     const target=T.MathUtils.smoothstep(weather.rain,.025,.82);
     fill=T.MathUtils.damp(fill,target,target>fill?.15:.04+.025*weather.daylight,dt);
     mesh.visible=fill>.13;uniforms.fill.value=fill;uniforms.clock.value=time;
     uniforms.sky.value.copy(scene.background);uniforms.rain.value=weather.rain;
-    if(!mesh.visible){key='';return;}
+    if(region!==regionKey){regionKey=region;key='';job=null;cache.clear();basins=[];mesh.geometry.dispose();mesh.geometry=new T.BufferGeometry();}
+    if(fill<=.02 && target<=.02)return;
     const next=region+'/'+Math.floor(z/16)+'/'+Math.floor(x/24);
-    if(next!==key){rebuild(x,z,region);key=next;}
+    if(next!==key){job=rebuild(x,z,region);key=next;}
+    if(job){
+      const until=performance.now()+.8;
+      for(let i=0;i<5 && performance.now()<until;i++)if(job.next().done){job=null;break;}
+    }
   }
   function at(x,z){
     if(!mesh.visible)return null;

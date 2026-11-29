@@ -743,6 +743,7 @@ if(rural){
 }else world.updateGrass(suv);
 puddles.update(started&&!paused?dt:0,time,x,z,locationPicker.value,weather);
 if(rural && started && !paused)trails.visitTrafficWheels(x,z,trafficWheel.bind(null,dt));
+if(audio && sound && !paused)audio.updateSiren(rural?trails.pursuitDistance(x,z):Infinity);
 trackMesh.count=trackCount;
 outlineDriver(suv.group,camera,loaded && started && depth<.12,innerWidth,innerHeight,renderer.getPixelRatio());
 if(touchDevice && (++shadowFrames>=2 && now-lastShadow>90 || lastShadow===-Infinity)){
@@ -805,7 +806,7 @@ document.querySelector('#recover').onclick=()=>{
   crashReason='';wreckDamage=0;car.vx=car.vy=speed=depth=0;airborne=false;previousFloor=null;
   previous=null;strandedSeconds=0;clearKeys();updateJump(1/120);
 };
-document.querySelector('#reset').onclick=()=>{wildlifeNoticeUntil=0;jumpFocus.set(0,0,0);chips.length=chipMesh.count=0;lastContact=new WeakMap();suv.repair();car.steeringPull=car.coolingDamage=0;scenery.reset();suv.clean();smoke.clear();wreckDamage=0;crashReason='';airborne=false;previousFloor=null;jumpVelocity=0;strandedSeconds=recoveredUntil=0;props.reset();Object.assign(car,{x:0,y:0,a:rural?-Math.atan((trailCenter(.1)-trailCenter(-.1))/.2):.42,vx:0,vy:0});camX=camZ=speed=depth=0;clearKeys();previous=null;particles.length=0;waterWakes.clear();pGeo.setDrawRange(0,0);wetWheels.fill(false);wakeDelay.fill(0);previousFall=0;trackCount=trackIndex=trackMesh.count=0;exposedTracks.clear();for(let i=0;i<maxParticles;i++)pAlpha[i]=0;pGeo.attributes.alpha.needsUpdate=true;setPause(false)};
+document.querySelector('#reset').onclick=()=>{trails.stopPursuit();wildlifeNoticeUntil=0;jumpFocus.set(0,0,0);chips.length=chipMesh.count=0;lastContact=new WeakMap();suv.repair();car.steeringPull=car.coolingDamage=0;scenery.reset();suv.clean();smoke.clear();wreckDamage=0;crashReason='';airborne=false;previousFloor=null;jumpVelocity=0;strandedSeconds=recoveredUntil=0;props.reset();Object.assign(car,{x:0,y:0,a:rural?-Math.atan((trailCenter(.1)-trailCenter(-.1))/.2):.42,vx:0,vy:0});camX=camZ=speed=depth=0;clearKeys();previous=null;particles.length=0;waterWakes.clear();pGeo.setDrawRange(0,0);wetWheels.fill(false);wakeDelay.fill(0);previousFall=0;trackCount=trackIndex=trackMesh.count=0;exposedTracks.clear();for(let i=0;i<maxParticles;i++)pAlpha[i]=0;pGeo.attributes.alpha.needsUpdate=true;setPause(false)};
 document.querySelector('#sound').onclick=async()=>{
   audio??=createBeachAudio();await audio.ctx.resume();sound=!sound;audio.setEnabled(sound&&!paused);
   document.querySelector('#sound').textContent=sound?'Sound on':'Sound off';

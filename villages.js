@@ -92,11 +92,20 @@ export function createVillages(root,{region,trailCenter,terrain,waterSurface=()=
       indicator.position.copy(lamp.position);indicator.position.x+=side*width*.048;
       indicator.position.z+=sign*.025;indicator.scale.set(.078,.075,.072);hazards.add(indicator);
     }
-    const beam=new T.SpotLight(0xffe6b5,0,24,.48,.65,1.25);
-    beam.position.set(0,Math.min(1.05,height*.5),-length*.49);
-    beam.target.position.set(0,-.22,-length*.5-13);
-    fixtures.add(beam,beam.target);
-    return {fixtures,beam,hazards};
+    return {fixtures,hazards};
+  }
+  // One road beam stays in the lighting program across weather changes.
+  const roadBeam=new T.SpotLight(0xffe6b5,0,24,.48,.65,1.25);
+  let patrol=null,nearestLamp=null,lampDistance=Infinity;
+  function stopPursuit(){
+    if(patrol){
+      patrol.car.userData.pursuing=false;
+      for(const lamp of patrol.strobes??[])lamp.emissiveIntensity=0;
+    }
+    patrol=null;
+  }
+  function pursuitDistance(x,z){
+    return patrol?.car.visible?Math.hypot(x-patrol.car.position.x,z-patrol.car.position.z):Infinity;
   }
   let active=null,previousTime=null,clock=0;
   function nearest(z){
@@ -140,6 +149,7 @@ export function createVillages(root,{region,trailCenter,terrain,waterSurface=()=
     for(const item of town.disposable)item.dispose();
   }
   function clear(){
+    stopPursuit();roadBeam.intensity=0;roadBeam.removeFromParent();roadBeam.target.removeFromParent();
     if(active)release(active);
     for(const town of retired)release(town);
     retired.clear();active=null;preparing=null;fresh=true;previousTime=null;
@@ -287,6 +297,7 @@ export function createVillages(root,{region,trailCenter,terrain,waterSurface=()=
         if(category==='police'){
           for(const [x,y,w,h,d,color] of [[0,1.459,1.05,.07,.24,0x202735],[-.32,1.532,.45,.095,.19,0xb82126],[0,1.532,.18,.095,.19,0xb3c8d0],[.32,1.532,.45,.095,.19,0x2256b8]]){
             const finish=new T.MeshStandardMaterial({color,roughness:.22});
+            if(x!==0){finish.emissive.set(color);finish.emissiveIntensity=0;(state.strobes??=[]).push(finish);}
             disposable.push(finish);
             const section=new T.Mesh(cube,finish);section.scale.set(w,h,d);section.position.set(x,y,-.06);
             section.name='Patrol lightbar';car.add(section);
@@ -327,21 +338,30 @@ export function createVillages(root,{region,trailCenter,terrain,waterSurface=()=
       }
     }
     const dt=previousTime===null?0:Math.max(0,Math.min(.1,time-previousTime));previousTime=time;clock=time;
+    nearestLamp=null;lampDistance=65;
     fresh=false;
     if(active)advance(active,time,x,z,lightLevel,weather,dt);
     for(const town of retired){
-      if(!town.traffic.some(s=>s.car.visible && Math.hypot(s.car.position.x-x,s.car.position.z-z)<110)){
+      if(!town.traffic.includes(patrol) && !town.traffic.some(s=>s.car.visible && Math.hypot(s.car.position.x-x,s.car.position.z-z)<110)){
         release(town);retired.delete(town);
       }else advance(town,time,x,z,lightLevel,weather,dt);
     }
+    if(nearestLamp){
+      const {car,model}=nearestLamp,dir=car.rotation.y;
+      const dx=-Math.sin(dir),dz=-Math.cos(dir),p=car.position;
+      if(!roadBeam.parent)root.add(roadBeam,roadBeam.target);
+      roadBeam.position.set(p.x+dx*model.length*.48,p.y+.85,p.z+dz*model.length*.48);
+      roadBeam.target.position.set(p.x+dx*15,p.y-.6,p.z+dz*15);
+    }
+    roadBeam.intensity=nearestLamp?52*lightLevel:0;
   }
-  function advance({traffic},time,x,z,lightLevel,weather,dt){
+  function advance({traffic,obstacles},time,x,z,lightLevel,weather,dt){
     for(const s of traffic){
       const {route:loop,length}=s;
       if(s.lamps){
         s.lamps.fixtures.visible=lightLevel>.03;
-        s.lamps.beam.visible=Math.hypot(x-s.car.position.x,z-s.car.position.z)<65;
-        s.lamps.beam.intensity=52*lightLevel;
+        const d=Math.hypot(x-s.car.position.x,z-s.car.position.z);
+        if(s.car.visible && d<lampDistance){nearestLamp=s;lampDistance=d;}
         s.lamps.hazards.visible=time<s.halt && (time-s.lastImpact)%1<.5;
       }
       const u=Math.min(1,s.distance/length),p=loop.getPointAt(u),dir=loop.getTangentAt(u);
@@ -358,18 +378,27 @@ export function createVillages(root,{region,trailCenter,terrain,waterSurface=()=
         return gap>0 && gap<(s.model.length+other.model.length)*.5+3+s.speed*.7 &&
           Math.abs(dx*dir.z-dz*dir.x)<(other.model.width+s.model.width)*.42;
       });
+      let chasing=s===patrol;
+      const position=s.car.position,range=Math.hypot(x-position.x,z-position.z);
+      if(chasing && range<110)s.lastSight=time;
+      if(chasing && time-s.lastSight>8){
+        if(Math.hypot(x-p.x,z-p.z)<100)s.distance=(s.distance+length*.5)%length;
+        stopPursuit();chasing=false;
+      }
       const yieldToPlayer=forward>0 && forward<s.model.length*.5+4.0+s.speed*1.3 && lateral<s.model.width*.5+1.15;
-      const depth=Math.max(0,waterSurface(p.x,p.z,time)-terrain(p.x,p.z));
+      const groundPoint=chasing?position:p;
+      const depth=Math.max(0,waterSurface(groundPoint.x,groundPoint.z,time)-terrain(groundPoint.x,groundPoint.z));
       const waterDrag=1/(1+depth*(['truck','bus','lorry'].includes(s.model.category)?1.7:2.6));
       const wetGrip=1-.14*(weather?.wet??0);
       const target=s.halt>time || yieldToPlayer || lead?0:s.cruise*(1-.40*s.damage)*waterDrag*wetGrip;
-      s.speed=T.MathUtils.damp(s.speed,target,(target===0?8:2)*wetGrip,dt);
-      const wet=weather?.wet??0,dirt=!isPaved(p.x,p.z) && depth<.045?s.speed*dt*.016:0;
+      const pursuitSpeed=range<4 || s.halt>time?0:Math.min(17,2+(range-3)*1.4)*waterDrag*wetGrip;
+      s.speed=T.MathUtils.damp(s.speed,chasing?pursuitSpeed:target,(target===0?8:2)*wetGrip,dt);
+      const wet=weather?.wet??0,dirt=!isPaved(groundPoint.x,groundPoint.z) && depth<.045?s.speed*dt*.016:0;
       const rinse=Math.exp(-dt*(Math.min(1,depth*1.8)+(weather?.rain??0)*.025));
       s.condition.x=rinse*T.MathUtils.lerp(s.condition.x,1,1-Math.exp(-dirt*(1-wet)));
       s.condition.y=rinse*T.MathUtils.lerp(s.condition.y,1,1-Math.exp(-dirt*wet));
       s.condition.z=Math.min(1,wet+depth);
-      s.distance+=dt*s.speed;
+      if(!chasing)s.distance+=dt*s.speed;
       if(s.distance>=length && Math.hypot(x-p.x,z-p.z)>100){
         const entry=loop.getPointAt(0);
         if(Math.hypot(x-entry.x,z-entry.z)>100)s.distance=0;
@@ -380,13 +409,32 @@ export function createVillages(root,{region,trailCenter,terrain,waterSurface=()=
         v.z+=sign*(s.distance-length);v.x=trailCenter(v.z)+offset;
         ahead.set(trailCenter(v.z+sign)-trailCenter(v.z),0,sign).normalize();
       }
+      if(chasing){
+        // Follow the winding road on approach, then steer toward the driver.
+        const step=T.MathUtils.clamp(z-position.z,-12,12);
+        let tx=x,tz=z;
+        if(range>19 && Math.abs(step)>4 && Math.abs(x-trailCenter(z))<14){
+          tz=position.z+step;tx=trailCenter(tz)-1.6*Math.sign(step);
+        }
+        let yaw=s.car.rotation.y-s.yawOffset,heading=Math.atan2(-(tx-position.x),-(tz-position.z));
+        const change=Math.atan2(Math.sin(heading-yaw),Math.cos(heading-yaw));
+        yaw+=T.MathUtils.clamp(change,-1.8*dt,1.8*dt);
+        ahead.set(-Math.sin(yaw),0,-Math.cos(yaw));
+        v.copy(position).addScaledVector(ahead,dt*s.speed);
+        for(const o of obstacles){
+          const dx=v.x-o.x,dz=v.z-o.z,d=Math.hypot(dx,dz),r=o.r+s.model.width*.48;
+          if(d>0 && d<r){v.x+=dx*(r-d)/d;v.z+=dz*(r-d)/d;}
+        }
+        const phase=time%1;
+        s.strobes?.forEach((lamp,i)=>{const beat=(phase+i*.5)%1;lamp.emissiveIntensity=beat<.10 || (beat>.18 && beat<.28)?8:0;});
+      }
       s.vx=ahead.x*s.speed;s.vz=ahead.z*s.speed;
       s.slide.multiplyScalar(Math.exp(-2.2*dt));s.offset.addScaledVector(s.slide,dt);
       s.spin*=Math.exp(-3.1*dt);s.yawOffset+=s.spin*dt;
       if(time>s.halt){
         s.offset.multiplyScalar(Math.exp(-.84*dt));s.yawOffset*=Math.exp(-1.1*dt);
       }
-      v.x+=s.offset.x;v.z+=s.offset.y;
+      if(chasing){v.x+=s.slide.x*dt;v.z+=s.slide.y*dt;}else{v.x+=s.offset.x;v.z+=s.offset.y;}
       s.vx+=s.slide.x;s.vz+=s.slide.y;
       const axle=s.model.length*.34,track=s.model.width*.35;
       const height=(forward,across)=>terrain(v.x+ahead.x*forward-ahead.z*across,v.z+ahead.z*forward+ahead.x*across);
@@ -425,8 +473,24 @@ export function createVillages(root,{region,trailCenter,terrain,waterSurface=()=
       const separation=Math.hypot(body.x-cx,body.z-cz)||1;
       const nx=(body.x-cx)/separation,nz=(body.z-cz)/separation;
       const impact=-((body.vx*.1-s.vx)*nx+(body.vz*.1-s.vz)*nz);
+      const playerApproaching=body.vx*nx+body.vz*nz<-1;
       if(contact(p.x+fx*along,p.z+fz*along,halfWidth,p.y+s.model.height+along*Math.sin(s.car.rotation.x),s.obstacle,s.vx,s.vz)){
         if(impact<.75 || clock-s.lastImpact<.25)continue;
+        if(playerApproaching && s.model.category!=='police' && !patrol){
+          patrol=active.traffic.find(other=>other.model.category==='police')??null;
+          if(patrol){
+            if(patrol.awaitArrival){
+              const at=patrol.car.position;
+              if(Math.hypot(at.x-body.x,at.z-body.z)<100){
+                patrol.distance=(patrol.distance+patrol.length*.5)%patrol.length;
+                const entry=patrol.route.getPointAt(patrol.distance/patrol.length);
+                at.set(entry.x,terrain(entry.x,entry.z)+.15,entry.z);
+              }
+              patrol.awaitArrival=false;patrol.car.visible=true;
+            }
+            patrol.lastSight=clock;patrol.car.userData.pursuing=true;
+          }
+        }
         s.lastImpact=clock;
         const push=Math.min(12,impact*(['truck','bus','lorry'].includes(s.model.category)?.32:.68));
         s.slide.add(new T.Vector2(-nx*push,-nz*push));
@@ -471,5 +535,5 @@ export function createVillages(root,{region,trailCenter,terrain,waterSurface=()=
       }
     }
   }
-  return {reserves,nameAt,update,collide,clear,isPaved,visitTrafficWheels};
+  return {reserves,nameAt,update,collide,clear,isPaved,visitTrafficWheels,pursuitDistance,stopPursuit};
 }

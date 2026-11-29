@@ -18,6 +18,17 @@ export function createBeachAudio(){
   function source(data,parent,loop){
     const node=ctx.createBufferSource();node.buffer=data;node.loop=loop;node.connect(parent);return node;
   }
+  const sirenGain=gain(master,0),siren=ctx.createOscillator();
+  siren.type='triangle';siren.connect(sirenGain);siren.start();
+  siren.frequency.value=860;
+  const sweep=ctx.createOscillator(),excursion=gain(siren.frequency,310);
+  sweep.frequency.value=.59;sweep.connect(excursion);sweep.start();
+  let lastSirenLevel=0;
+  function updateSiren(distance){
+    const level=Math.max(0,1-distance/115)**2*.19;
+    if(level===lastSirenLevel)return;
+    lastSirenLevel=level;sirenGain.gain.setTargetAtTime(level,ctx.currentTime,.07);
+  }
   let pink=0;
   const surfBuffer=buffer(4,()=>pink=pink*.92+(Math.random()-.5)*.24);
   const surfGain=gain(master,0),surfFilter=filter(surfGain,'lowpass',1100);
@@ -175,7 +186,7 @@ export function createBeachAudio(){
       }
     }else if(time>=nextCall && daylight>.25 && rain<.55){event('gull',.8,birdDistance);nextCall=time+3+Math.random()*4;}
   }
-  return {ctx,event,update,updateWeather,setEnabled(value){
+  return {ctx,event,update,updateWeather,updateSiren,setEnabled(value){
     enabled=value;master.gain.setTargetAtTime(value?.65:0,ctx.currentTime,.035);
   }};
 }
