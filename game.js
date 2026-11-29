@@ -1,3 +1,4 @@
+import {createPuddles} from './puddles.js';
 import {createVillages} from './villages.js';
 import {createWeather} from './weather.js';
 import {bonnetSmoke} from './smoke.js';
@@ -21,6 +22,7 @@ document.getElementById('weather-select').onchange=e=>climate.setWeather(e.targe
 document.getElementById('time-select').onchange=e=>climate.setTime(e.target.value);
 const beach=new T.Group();scene.add(beach);
 const world=createWorld(beach),trails=createTrails(scene,createVillages);
+const puddles=createPuddles(scene,terrainHeight,waterSurface,trailCenter,coast,(x,z)=>trails.isPaved(x,z));
 const locationPicker=document.querySelector('#destination');
 let rural=false;
 const fleet={
@@ -93,9 +95,9 @@ function createWaterWakes(){
   }
   const sheets=batch(sheetGeometry,'Wheel splash sheets',48,0xc5e8e5),rings=batch(ring,'Wheel ripples',72,0xe0f2e7);
   const events=[],pose=new T.Object3D();
-  function emit(x,y,z,angle,power,impact,carryX,carryZ){
+  function emit(x,y,z,angle,power,impact,carryX,carryZ,puddle=false){
     if(events.length>=72)events.shift();
-    events.push({x,y,z,angle,power,impact,carryX,carryZ,age:0});
+    events.push({x,y,z,angle,power,impact,carryX,carryZ,puddle,age:0});
   }
   function draw(mesh,x,y,z,angle,sx,sy,sz,alpha){
     if(mesh.count>=mesh.instanceMatrix.count)return;
@@ -116,7 +118,7 @@ function createWaterWakes(){
           (.35+e.power*1.35)*(.28+phase),(.18+1.25*e.power+e.impact*.075)*crest,
           (.38+.69*e.power)*(.65+phase),(.38+.43*e.power)*(1-phase*.64));
       }
-      const surface=waterSurface(e.x,e.z,time);
+      const surface=e.puddle?e.y:waterSurface(e.x,e.z,time);
       if(Number.isFinite(surface)){
         const size=.23+e.age*(1.08+1.42*e.power);
         draw(rings,e.x,surface+.041,e.z,e.angle,size,1,size*(.76+.12*e.power),.80*fade*fade);
@@ -129,6 +131,26 @@ function createWaterWakes(){
   return {emit,update,clear(){events.length=0;sheets.count=rings.count=0;}};
 }
 const waterWakes=createWaterWakes(),wetWheels=[false,false,false,false],wakeDelay=[0,0,0,0];
+const puddleTimers=new WeakMap();
+function splashPuddle(pool,x,z,nx,nz,vx,vz,speed,owner,wheel){
+  let timers=puddleTimers.get(owner);
+  if(!timers){timers=[-Infinity,-Infinity,-Infinity,-Infinity];puddleTimers.set(owner,timers);}
+  if(speed<.65 || time<timers[wheel])return;
+  timers[wheel]=time+Math.max(.12,.28-speed*.012);
+  const power=Math.min(.88,speed*.085)*Math.sqrt(Math.min(1,pool.depth/.055));
+  waterWakes.emit(x,pool.y,z,Math.atan2(-nz,nx),power,0,vx*.15,vz*.15,true);
+  for(let j=0;j<Math.ceil(power*9);j++){
+    spawn(x,pool.y+.035,z,true);
+    const drop=particles[particles.length-1],kick=(.4+Math.random()*2.3)*power;
+    drop.vx=vx*.22+nx*kick;drop.vz=vz*.22+nz*kick;
+    drop.vy=.45+power*(.65+Math.random()*1.8);drop.size=.055+power*.12;
+    drop.life=.30+.17*drop.vy;
+  }
+}
+function trafficPuddle(x,z,nx,nz,vx,vz,car,wheel){
+  const pool=puddles.at(x,z);
+  if(pool)splashPuddle(pool,x,z,nx,nz,vx,vz,Math.hypot(vx,vz),car,wheel);
+}
 let previousFall=0;
 // Only impressions within reach of the surf need another waterline check.
 const exposedTracks = new Map();
@@ -145,7 +167,7 @@ function effects(dt,tires){washTracks();const x=car.x/10,z=car.y/10;let current=
   const touching=wheelTravel[i]>-.139;
   current.push(touching?{x:tx,y:ty,z:tz}:null);
   if(!touching)continue;
-  const old=previous?.[i-2],covered=tire.depth>.001;
+  const old=previous?.[i-2],covered=tire.depth>.001 || !!tire.pool;
   if(old&&!covered&&!tire.paved){const dx=tx-old.x,dz=tz-old.z,len=Math.hypot(dx,dz);if(len>.012&&len<3){at.set((tx+old.x)/2,terrainHeight((tx+old.x)/2,(tz+old.z)/2)+.045,(tz+old.z)/2);rot.setFromAxisAngle(T.Object3D.DEFAULT_UP,Math.atan2(dx,dz));scale.set(1,1,len+.03);mat.compose(at,rot,scale);trackMesh.setMatrixAt(trackIndex,mat);exposedTracks.delete(trackIndex);if(!rural && at.x>=coast(at.z)-5.6)exposedTracks.set(trackIndex,{x:at.x,z:at.z});trackMesh.setColorAt(trackIndex,trackColor.set(rural?0x67543a:coast(tz)-tx<7?0x514736:0x8d7550));trackMesh.instanceColor.needsUpdate=true;trackIndex=(trackIndex+1)%maxTracks;trackCount=Math.min(maxTracks,trackCount+1)}}if(speed>15){
   const slip=Math.abs(car.vx*Math.cos(car.a)+car.vy*Math.sin(car.a));
   const drifting=keys[' '] || slip>16;
@@ -583,7 +605,12 @@ function render(now){const dt=Math.min((now-last)/1000,.035)||.016;last=now;cons
   if(falling>3.5 && !airborne)audio?.event('crash',falling/15);
 }const {tires}=wheelSupport(time);
 const rainWetness=T.MathUtils.smoothstep(Math.max(climate.state.rain*2,climate.state.wet),.025,.30);
-for(const tire of tires){
+for(const [i,tire] of tires.entries()){
+  tire.pool=!airborne && wheelTravel[i]>-.139 && puddles.at(tire.x,tire.z);
+  if(tire.pool){
+    const side=suv.wheels[i].pivot.position.x<0?-1:1;
+    splashPuddle(tire.pool,tire.x,tire.z,side*Math.cos(car.a),side*Math.sin(car.a),car.vx*.1,car.vy*.1,speed*.1,suv,i);
+  }
   tire.surfaceWetness=rainWetness;
   tire.moisture=Math.max(tire.moisture,rainWetness);
   tire.paved=rural && trails.isPaved(tire.x,tire.z);
@@ -657,6 +684,8 @@ if(rural){
   trails.update(x,z,time,vehicle,weather.wind,weather.trafficLights,weather);
   trails.followDriver(camera,started?suv.group:null);
 }else world.updateGrass(suv);
+puddles.update(started&&!paused?dt:0,time,x,z,locationPicker.value,weather);
+if(rural && started && !paused && weather.wet>.015)trails.visitTrafficWheels(x,z,trafficPuddle);
 renderer.render(scene,camera);requestAnimationFrame(render)}requestAnimationFrame(render);
 function start(){if(!loaded)return;started=true;audio?.setEnabled(sound);camera.zoom=1;camera.updateProjectionMatrix();document.querySelector('#intro').hidden=true;document.querySelector('#intro').style.display='none'}document.querySelector('#start').onclick=start;
 document.querySelector('#dunes').onclick=()=>{
