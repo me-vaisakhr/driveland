@@ -10,7 +10,7 @@ import {furnishBeach} from './scenery.js';
 import {beachObjects} from './wildlife.js';
 import {createSUV} from './suv.js';
 const canvas=document.querySelector('canvas'),keys={},car={x:0,y:0,a:.42,vx:0,vy:0};let started=false,paused=false,sound=false,audio=null,time=0,last=0,speed=0,depth=0;
-let renderer;try{renderer=new T.WebGLRenderer({canvas,antialias:true,powerPreference:'high-performance'})}catch(e){document.querySelector('#ride-info').textContent='This 3D game needs WebGL. Please try a current Chrome, Safari, or Firefox browser.';throw e}
+let renderer;try{renderer=new T.WebGLRenderer({canvas,antialias:true,stencil:true,powerPreference:'high-performance'})}catch(e){document.querySelector('#ride-info').textContent='This 3D game needs WebGL. Please try a current Chrome, Safari, or Firefox browser.';throw e}
 renderer.setPixelRatio(Math.min(devicePixelRatio||1,1.75));renderer.shadowMap.enabled=true;renderer.shadowMap.type=T.PCFSoftShadowMap;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=.92;renderer.outputColorSpace=T.SRGBColorSpace;
 const scene=new T.Scene();scene.background=new T.Color(0xc3dcd4);scene.fog=new T.FogExp2(0xc3d6bd,.0009);const camera=new T.OrthographicCamera(-45,45,40,-40,.1,500);let half=43;
 const hemi=new T.HemisphereLight(0xc6e5e8,0xd9ac69,.95);scene.add(hemi);const sun=new T.DirectionalLight(0xffe3b5,2.7);sun.position.set(-60,42,-45);sun.castShadow=true;sun.shadow.mapSize.set(2048,2048);Object.assign(sun.shadow.camera,{left:-65,right:65,top:65,bottom:-65,near:1,far:200});sun.shadow.bias=-.00035;sun.shadow.normalBias=.035;sun.shadow.radius=3;scene.add(sun);scene.add(sun.target);
@@ -33,6 +33,31 @@ const fleet={
 };
 const picker=document.querySelector('#vehicle'),models=new Map();
 try{const saved=localStorage.getItem('shoreline.vehicle');if(Object.hasOwn(fleet,saved))picker.value=saved;}catch{}
+const driverMask=new T.MeshBasicMaterial({colorWrite:false,depthWrite:false,depthTest:false,
+  stencilWrite:true,stencilRef:1,stencilFunc:T.AlwaysStencilFunc,stencilZPass:T.ReplaceStencilOp});
+driverMask.visible=false;
+const driverMaskVariants=new Map();
+function installDriverMask(vehicle){
+  if(vehicle.group.userData.maskReady)return;
+  const opaque=[];
+  vehicle.group.traverse(mesh=>{
+    if(mesh.isMesh && !mesh.material.transparent)opaque.push(mesh);
+  });
+  for(const part of opaque){
+    let material=driverMask;
+    if(part.material.alphaTest){
+      if(!driverMaskVariants.has(part.material)){
+        const cutout=driverMask.clone();
+        cutout.map=part.material.map;cutout.alphaTest=part.material.alphaTest;cutout.side=part.material.side;
+        driverMaskVariants.set(part.material,cutout);
+      }
+      material=driverMaskVariants.get(part.material);
+    }
+    const mask=new T.Mesh(part.geometry,material);
+    mask.renderOrder=-10000;mask.name='Driver silhouette';part.add(mask);
+  }
+  vehicle.group.userData.maskReady=true;
+}
 let suv,loaded=false;
 function selectVehicle(){
   const key=picker.value;
@@ -44,6 +69,7 @@ function selectVehicle(){
   const selected=suv;
   selected.ready.then(()=>{
     if(suv!==selected)return;
+    installDriverMask(selected);
     loaded=true;for(const id of ['start','dunes'])document.getElementById(id).disabled=false;
     try{localStorage.setItem('shoreline.vehicle',key);}catch{}
   }).catch(()=>{
@@ -682,10 +708,13 @@ if(rural){
       speed:speedAtBody,width,front,rear,mass,onContact:animalContact}
     : null;
   trails.update(x,z,time,vehicle,weather.wind,weather.trafficLights,weather);
-  trails.followDriver(camera,started?suv.group:null);
+
 }else world.updateGrass(suv);
 puddles.update(started&&!paused?dt:0,time,x,z,locationPicker.value,weather);
 if(rural && started && !paused && weather.wet>.015)trails.visitTrafficWheels(x,z,trafficPuddle);
+driverMask.visible=rural && started && depth<.12;
+for(const mask of driverMaskVariants.values())mask.visible=driverMask.visible;
+renderer.state.buffers.stencil.setMask(0xff);
 renderer.render(scene,camera);requestAnimationFrame(render)}requestAnimationFrame(render);
 function start(){if(!loaded)return;started=true;audio?.setEnabled(sound);camera.zoom=1;camera.updateProjectionMatrix();document.querySelector('#intro').hidden=true;document.querySelector('#intro').style.display='none'}document.querySelector('#start').onclick=start;
 document.querySelector('#dunes').onclick=()=>{

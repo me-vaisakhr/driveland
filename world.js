@@ -438,38 +438,14 @@ function riverTile(ox,oz,size,material){
 }
 export function createTrails(scene,makeVillages){
   const root=new T.Group();scene.add(root);root.visible=false;
-  // Cut a small, feathered sightline through foreground scenery. View-space
-  // distances stay in metres as the orthographic camera zooms and tracks jumps.
-  const focus={value:new T.Vector3(0,0,1e5)},patched=new WeakSet();
-  function prepareOccluder(material){
-    if(!material || material.isShaderMaterial || patched.has(material))return;
-    patched.add(material);
-    const compile=material.onBeforeCompile,cacheKey=material.customProgramCacheKey();
-    material.customProgramCacheKey=()=>cacheKey+'-driver-sightline';
-    material.onBeforeCompile=function(shader,renderer){
-      compile.call(this,shader,renderer);
-      shader.uniforms.driverFocus=focus;
-      shader.vertexShader='varying vec3 sceneryView;\n'+shader.vertexShader.replace('#include <project_vertex>',
-        '#include <project_vertex>\nsceneryView=mvPosition.xyz;');
-      shader.fragmentShader='varying vec3 sceneryView;uniform vec3 driverFocus;\n'+shader.fragmentShader.replace('#include <clipping_planes_fragment>',`#include <clipping_planes_fragment>
-        vec3 delta=sceneryView-driverFocus;
-        if(delta.z>1.6 && dot(delta,viewMatrix[1].xyz)>-.84){
-          float radius=length(delta.xy/vec2(4.15,3.45));
-          float reveal=(1.-smoothstep(.72,1.,radius))*smoothstep(1.6,3.0,delta.z);
-          float grain=fract(52.9829189*fract(dot(floor(gl_FragCoord.xy),vec2(.06711056,.00583715))));
-          if(reveal>grain)discard;
-        }`);
-    };
-    material.needsUpdate=true;
-  }
+  // The driver's opaque geometry marks its own pixels before scenery is drawn.
+  // Everywhere outside that silhouette retains the normal depth-tested landscape.
   root.addEventListener('childadded',({child})=>child.traverse(mesh=>{
-    if(mesh.isMesh && mesh.material && !Array.isArray(mesh.material))prepareOccluder(mesh.material);
+    const m=mesh.material;
+    if(!mesh.isMesh || !m || m.isShaderMaterial || Array.isArray(m))return;
+    m.stencilWrite=true;m.stencilWriteMask=0;
+    m.stencilFunc=T.NotEqualStencilFunc;m.stencilRef=1;
   }));
-  function followDriver(camera,vehicle){
-    if(!vehicle){focus.value.set(0,0,1e5);return;}
-    camera.updateMatrixWorld();
-    focus.value.copy(vehicle.position);focus.value.y+=1.05;focus.value.applyMatrix4(camera.matrixWorldInverse);
-  }
   const size=80,tiles=new Map(),seed=(x,z,i)=>random(x*5279+z*1357+i*17);
   // Forest Floor, Poly Haven (CC0). Tile UVs span exactly one terrain chunk.
   const soil=loadSand('trail_Diffuse.jpg',T.SRGBColorSpace);
@@ -748,7 +724,7 @@ export function createTrails(scene,makeVillages){
       body.vx-=1.15*vn*nx;body.vz-=1.15*vn*nz;hit(o.x+nx*o.r,o.z+nz*o.r,nx,nz,-vn*.1,o,false);
     }
   }
-  return {select,update,collide,followDriver,visitTrafficWheels:(x,z,visit)=>villages?.visitTrafficWheels(x,z,visit),isPaved:(x,z)=>villages?.isPaved(x,z)??false};
+  return {select,update,collide,visitTrafficWheels:(x,z,visit)=>villages?.visitTrafficWheels(x,z,visit),isPaved:(x,z)=>villages?.isPaved(x,z)??false};
 }
 // Tufts follow the outside of the tire lanes and break up the verge silhouette.
 function createTrailVerge(){
