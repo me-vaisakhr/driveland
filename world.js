@@ -244,6 +244,9 @@ function landscape(z){
   const blend=Math.min(1,fraction*4);return {current,before,blend:blend*blend*(3-2*blend)};
 }
 let villageRoute=null;
+export function inVillage(x,z){
+  return Math.abs(x-trailCenter(z))<42 && !!villageRoute?.nameAt(z);
+}
 export function trailSection(z){
   const village=villageRoute?.nameAt(z);if(village)return village;
   if(region==='country' && Math.abs(z-paddyCentre(z))<17 && landscape(paddyCentre(z)).current!==3)return 'Rice terraces';
