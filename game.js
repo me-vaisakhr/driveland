@@ -28,10 +28,10 @@ const puddles=createPuddles(scene,terrainHeight,waterSurface,trailCenter,coast,(
 const locationPicker=document.querySelector('#destination');
 let rural=false;
 const fleet={
-  hilux83:{footprint:[1.37,2.91,3.78,1560],label:'1983 Toyota Hilux',description:'Classic pickup · gentle acceleration',power:.84,turn:1.02,grip:1.08,limit:140,intake:1.05},
-  fj:{footprint:[1.24,2.84,3.28,1970],label:'Toyota FJ Cruiser',description:'Deep wading · balanced handling',power:1,turn:1,grip:1,limit:162,intake:2.4},
-  pickup:{footprint:[1.26,3.28,3.63,1910],label:'Toyota Hilux Mk8',description:'Steady on loose sand · wide turns',power:.91,turn:.86,grip:1.21,limit:155,intake:1.28},
-  cabrio:{footprint:[1.28,2.36,2.72,1390],label:'1987 Jeep Wrangler YJ',description:'Short wheelbase · tight turns',power:1.02,turn:1.18,grip:1.08,limit:147,intake:1.08}
+  hilux83:{footprint:[1.37,2.91,3.78,1560],label:'1983 Toyota Hilux',description:'Classic pickup · gentle acceleration',power:.84,turn:1.02,grip:1.08,limit:174,intake:1.05},
+  fj:{footprint:[1.24,2.84,3.28,1970],label:'Toyota FJ Cruiser',description:'Deep wading · balanced handling',power:1,turn:1,grip:1,limit:200,intake:2.4},
+  pickup:{footprint:[1.26,3.28,3.63,1910],label:'Toyota Hilux Mk8',description:'Steady on loose sand · wide turns',power:.91,turn:.86,grip:1.21,limit:188,intake:1.28},
+  cabrio:{footprint:[1.28,2.36,2.72,1390],label:'1987 Jeep Wrangler YJ',description:'Short wheelbase · tight turns',power:1.02,turn:1.18,grip:1.08,limit:180,intake:1.08}
 };
 const picker=document.querySelector('#vehicle'),models=new Map();
 try{const saved=localStorage.getItem('shoreline.vehicle');if(Object.hasOwn(fleet,saved))picker.value=saved;}catch{}
@@ -630,7 +630,7 @@ function advanceCar(dt){
     car.x+=car.vx*dt;car.y+=car.vy*dt;
   }else{
     const controls=crashReason || (support.depth>.5 && intakeSubmerged())?{}:keys;
-    const areaLimit=rural && inVillage(car.x/10,car.y/10)?88:Infinity;
+    const areaLimit=rural && inVillage(car.x/10,car.y/10)?112:Infinity;
     step(car,controls,dt,support.depth,support.grip*(car.weatherGrip??1),support.firmness,areaLimit);
     // Gravity along the contact plane slows the climb and accelerates the descent.
     const along=-98.1*Math.sin(support.pitch)*support.grip*dt;

@@ -17,7 +17,7 @@ export function step(c,k,dt,submergedDepth=waterDepth(c.x,c.y),wheelGrip=null,sa
   // Resolve the old momentum against the new heading before applying tire grip.
   const sx=Math.sin(c.a), cz=Math.cos(c.a);
   let forward=c.vx*sx-c.vy*cz, sideways=c.vx*cz+c.vy*sx;
-  const limit=Math.min(profile?.limit??162,areaLimit);
+  const limit=Math.min(profile?.limit??200,areaLimit);
   const braking=throttle*forward<0;
   if(braking){
     const brakeForce=180*Math.abs(throttle)*traction;
@@ -28,11 +28,11 @@ export function step(c,k,dt,submergedDepth=waterDepth(c.x,c.y),wheelGrip=null,sa
   }else{
     c.reverseDelay=0;
     const target=throttle<0?36:limit;
-    const power=(throttle<0?36:52+9*firmness)*(profile?.power??1);
+    const power=(throttle<0?36:75+12*firmness)*(profile?.power??1);
     const remaining=1-clamp(Math.abs(forward)/target,0,1);
     forward+=throttle*power*(.36+.64*remaining)*traction*dt;
   }
-  const resistance=(throttle?.09:1.35)-firmness*.04+Math.min(4,depth*1.3);
+  const resistance=(throttle?.09:.72)-firmness*.04+Math.min(4,depth*1.3);
   forward*=Math.exp(-dt*resistance);
   // Bleed off excess speed on entering a village or coming down a slope.
   if(forward>limit)forward=Math.max(limit,forward-46*dt);

@@ -546,13 +546,28 @@ export function createVillages(root,{region,trailCenter,terrain,waterSurface=()=
           s.car.updateWorldMatrix(true,false);
           const local=s.car.worldToLocal(new T.Vector3(cx+nx*halfWidth,p.y+s.model.height*.45,cz+nz*halfWidth));
           const attr=s.body.geometry.attributes.position;
-          const reach=halfWidth+Math.min(1.5,impact*.07),depth=Math.min(.42,impact*.025);
+          // Push the struck panel inward along the contact normal. Preserve the
+          // authored shading everywhere outside the contact patch.
+          const inward=new T.Vector3(-nx,0,-nz).applyQuaternion(s.car.getWorldQuaternion(new T.Quaternion()).invert());
+          const normals=s.body.geometry.attributes.normal,normal=new T.Vector3();
+          const reach=halfWidth+.55+Math.min(.85,impact*.055);
+          const crush=Math.min(.7,(impact-2)*.055);
           for(let i=0;i<attr.count;i++){
             const x=attr.getX(i),y=attr.getY(i),z=attr.getZ(i);
-            const w=Math.max(0,1-Math.hypot(x-local.x,(y-local.y)*1.3,z-local.z)/reach);
-            if(w && y>.25)attr.setXYZ(i,x-Math.sign(local.x)*w*w*depth,y+w*w*.075,z-Math.sign(local.z)*w*w*depth);
+            const dx=x-local.x,dy=y-local.y,dz=z-local.z;
+            const r2=(dx*dx+dy*dy+dz*dz)/(reach*reach);
+            if(r2>=1 || y<.23)continue;
+            const w=1-r2;
+            const depth=crush*w*w;
+            attr.setXYZ(i,x+inward.x*depth,y+inward.y*depth,z+inward.z*depth);
+            // Transform the imported normal with the local slope of the dent.
+            normal.fromBufferAttribute(normals,i);
+            const gradient=-4*crush*w/(reach*reach);
+            const scale=normal.dot(inward)*gradient/Math.max(.25,1+gradient*(inward.x*dx+inward.y*dy+inward.z*dz));
+            normal.set(normal.x-scale*dx,normal.y-scale*dy,normal.z-scale*dz).normalize();
+            normals.setXYZ(i,normal.x,normal.y,normal.z);
           }
-          attr.needsUpdate=true;s.body.geometry.computeVertexNormals();
+          attr.needsUpdate=true;normals.needsUpdate=true;
         }
       }
     }
