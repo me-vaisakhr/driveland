@@ -65,6 +65,43 @@ function patrolClearance(at,yaw,model,x,z,driver){
   return {gap,nx,nz};
 }
 
+function separateTraffic(vehicles,patrol,terrain){
+  function shift(s,x,z){
+    const p=s.car.position,oldFloor=terrain(p.x,p.z);
+    p.x+=x;p.z+=z;p.y+=terrain(p.x,p.z)-oldFloor;
+    if(s!==patrol)s.offset.set(s.offset.x+x,s.offset.y+z);
+  }
+  for(let pass=0;pass<8;pass++){
+    let corrected=false;
+    for(let i=0;i<vehicles.length;i++)for(let j=i+1;j<vehicles.length;j++){
+      const a=vehicles[i],b=vehicles[j],p=a.car.position,q=b.car.position;
+      const reach=(a.model.length+a.model.width+b.model.length+b.model.width)*.5+.2;
+      if(Math.abs(p.x-q.x)>reach || Math.abs(p.z-q.z)>reach || p.y>q.y+b.model.height || q.y>p.y+a.model.height)continue;
+      const half=b.model.length*.5;
+      const {gap,nx,nz}=patrolClearance(p,a.car.rotation.y,a.model,q.x,q.z,
+        {heading:-b.car.rotation.y,width:b.model.width*.5,front:half,rear:half});
+      if(gap>=.06)continue;
+      // Keep the stopped or pursuing police car clear of the player.
+      const share=a.parked || a===patrol?0:b.parked || b===patrol?1:.5;
+      const move=.08-gap;
+      if(share)shift(a,nx*move*share,nz*move*share);
+      if(share<1)shift(b,-nx*move*(1-share),-nz*move*(1-share));
+      const closing=(a.vx-b.vx)*nx+(a.vz-b.vz)*nz;
+      if(closing<0){
+        for(const [s,sign] of [[a,1],[b,-1]]){
+          if((s.vx*nx+s.vz*nz)*sign<0){
+            s.speed=0;s.vx=s.vz=0;
+            const slide=(s.slide.x*nx+s.slide.y*nz)*sign;
+            if(slide<0){s.slide.x-=nx*sign*slide;s.slide.y-=nz*sign*slide;}
+          }
+        }
+      }
+      corrected=true;
+    }
+    if(!corrected)break;
+  }
+}
+
 export function createVillages(root,{region,trailCenter,terrain,waterSurface=()=>-Infinity,riverBankDistance,paddyContains,cottage}){
   const locations=new Map();
   const names={country:['Mill End','Willowbank','Stonebridge','Lower Ashby'],ridge:['Pine Crossing','Cedar Gap','High Fell','Juniper Pass']};
@@ -365,6 +402,11 @@ export function createVillages(root,{region,trailCenter,terrain,waterSurface=()=
         release(town);retired.delete(town);
       }else advance(town,time,x,z,lightLevel,weather,dt,driver);
     }
+    // Include patrols and vehicles still leaving a streamed-out village.
+    const nearby=[];
+    for(const town of [active,...retired])if(town)
+      for(const vehicle of town.traffic)if(vehicle.body && vehicle.car.visible)nearby.push(vehicle);
+    separateTraffic(nearby,patrol,terrain);
     if(nearestLamp){
       const {car,model}=nearestLamp,dir=car.rotation.y;
       const dx=-Math.sin(dir),dz=-Math.cos(dir),p=car.position;
@@ -385,10 +427,21 @@ export function createVillages(root,{region,trailCenter,terrain,waterSurface=()=
         s.lamps.hazards.visible=time<s.halt && (time-s.lastImpact)%1<.5;
       }
       if(s.parked){
-        if(Math.hypot(x-s.car.position.x,z-s.car.position.z)<105)continue;
-        const entry=loop.getPointAt(Math.min(1,s.distance/length));
-        if(Math.hypot(entry.x-x,entry.z-z)<100)s.distance=(s.distance+length*.5)%length;
-        s.parked=false;
+        if(time<s.resumeAt)continue;
+        // Pick the nearest point on the patrol lane. A pursuit may have taken
+        // the cruiser a long way from the route distance where it started.
+        const at=s.car.position;
+        let best=Infinity;
+        for(let distance=0;distance<=length;distance+=2){
+          const lane=loop.getPointAt(distance/length);
+          const error=(lane.x-at.x)**2+(lane.z-at.z)**2;
+          if(error<best){best=error;s.distance=distance;}
+        }
+        const u=s.distance/length,lane=loop.getPointAt(u),dir=loop.getTangentAt(u);
+        s.offset.set(at.x-lane.x,at.z-lane.z);
+        const delta=s.car.rotation.y-Math.atan2(-dir.x,-dir.z);
+        s.yawOffset=Math.atan2(Math.sin(delta),Math.cos(delta));
+        s.parked=false;s.rejoining=true;
       }
       const u=Math.min(1,s.distance/length),p=loop.getPointAt(u),dir=loop.getTangentAt(u);
       if(s.distance>length){
@@ -398,7 +451,7 @@ export function createVillages(root,{region,trailCenter,terrain,waterSurface=()=
       if(s.awaitArrival && s.body && Math.hypot(p.x-x,p.z-z)>85){s.awaitArrival=false;s.car.visible=true;}
       const dx=x-p.x,dz=z-p.z,forward=dx*dir.x+dz*dir.z,lateral=Math.abs(dx*dir.z-dz*dir.x);
       const lead=traffic.some(other=>{
-        if(other===s)return false;
+        if(other===s || !other.car.visible || !other.body)return false;
         const dx=other.car.position.x-p.x,dz=other.car.position.z-p.z;
         const gap=dx*dir.x+dz*dir.z;
         return gap>0 && gap<(s.model.length+other.model.length)*.5+3+s.speed*.7 &&
@@ -460,23 +513,26 @@ export function createVillages(root,{region,trailCenter,terrain,waterSurface=()=
       s.slide.multiplyScalar(Math.exp(-2.2*dt));s.offset.addScaledVector(s.slide,dt);
       s.spin*=Math.exp(-3.1*dt);s.yawOffset+=s.spin*dt;
       if(time>s.halt){
-        s.offset.multiplyScalar(Math.exp(-.84*dt));s.yawOffset*=Math.exp(-1.1*dt);
+        const recovery=Math.min(1-Math.exp(-.84*dt),4*dt/Math.max(.01,s.offset.length()));
+        s.offset.multiplyScalar(1-recovery);s.yawOffset*=Math.exp(-1.1*dt);
       }
       if(chasing){v.x+=s.slide.x*dt;v.z+=s.slide.y*dt;}else{v.x+=s.offset.x;v.z+=s.offset.y;}
       s.vx+=s.slide.x;s.vz+=s.slide.y;
-      if(sameLevel){
+      if(sameLevel || (s.rejoining && driver?.grounded && Math.abs(position.y-driver.y)<1.6)){
         const yaw=Math.atan2(-ahead.x,-ahead.z)+s.yawOffset;
         const {gap,nx,nz}=patrolClearance(v,yaw,s.model,x,z,driver);
         if(gap<.45){
+          if(s.rejoining)s.offset.add(new T.Vector2(nx,nz).multiplyScalar(.45-gap));
           v.x+=nx*(.45-gap);v.z+=nz*(.45-gap);
           s.speed=0;s.slide.set(0,0);s.vx=s.vz=0;
         }
-        s.stoppedFor=gap<1.6 && driver.speed<.7?s.stoppedFor+dt:0;
+        s.stoppedFor=chasing && gap<1.6 && driver.speed<.7?s.stoppedFor+dt:0;
         if(s.stoppedFor>=2){
-          s.parked=true;s.speed=s.vx=s.vz=0;s.slide.set(0,0);s.offset.set(0,0);
+          s.parked=true;s.resumeAt=time+2;s.speed=s.vx=s.vz=0;s.slide.set(0,0);s.offset.set(0,0);
           caught=true;stopPursuit();
         }
       }else if(chasing)s.stoppedFor=0;
+      if(s.rejoining && s.offset.length()<.1 && Math.abs(s.yawOffset)<.05 && range>8)s.rejoining=false;
       const axle=s.model.length*.34,track=s.model.width*.35;
       const height=(forward,across)=>terrain(v.x+ahead.x*forward-ahead.z*across,v.z+ahead.z*forward+ahead.x*across);
       const frontLeft=height(axle,-track),frontRight=height(axle,track),rearLeft=height(-axle,-track),rearRight=height(-axle,track);
@@ -529,7 +585,7 @@ export function createVillages(root,{region,trailCenter,terrain,waterSurface=()=
               }
               patrol.awaitArrival=false;patrol.car.visible=true;
             }
-            patrol.parked=false;patrol.stoppedFor=0;patrol.lastSight=clock;patrol.car.userData.pursuing=true;
+            patrol.parked=false;patrol.rejoining=false;patrol.stoppedFor=0;patrol.lastSight=clock;patrol.car.userData.pursuing=true;
           }
         }
         s.lastImpact=clock;
