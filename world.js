@@ -714,10 +714,10 @@ export function createTrails(scene,makeVillages){
     do{step=iterator.next();}while(!step.done);
     return step.value;
   }
-  function update(x,z,time=0,vehicle=null,windStrength=.35,trafficLights=0,weather){
+  function update(x,z,time=0,vehicle=null,windStrength=.35,trafficLights=0,weather,driver){
     stream.uniforms.clock.value=time;
     stream.uniforms.ridge.value=Number(region==='ridge');
-    birds.update(time,x,z,vehicle,weather,tiles.values());villages?.update(time,x,z,trafficLights,weather);
+    birds.update(time,x,z,vehicle,weather,tiles.values());const caught=villages?.update(time,x,z,trafficLights,weather,driver);
     for(const tile of tiles.values()){tile.holding?.update(time,x,z,vehicle,weather);tile.deer?.update(time,x,z,vehicle,weather);tile.scenic?.update(time,windStrength);}
     const ix=Math.floor(x/size+.5),iz=Math.floor(z/size+.5),key=ix+','+iz;
     if(last!==key){
@@ -741,6 +741,7 @@ export function createTrails(scene,makeVillages){
       }
       if(performance.now()>=deadline)break;
     }
+    return caught;
   }
   function select(active){
     villages?.clear();birds.select(active);

@@ -738,7 +738,12 @@ if(rural){
     ? {x0,z0,x1:x,z1:z,a0,turn,bottom0,bottom:suv.group.position.y+.15,pitch,roll,
       speed:speedAtBody,width,front,rear,mass,onContact:animalContact}
     : null;
-  trails.update(x,z,time,vehicle,weather.wind,weather.trafficLights,weather);
+  const driver={width,front,rear,heading:car.a,y:suv.group.position.y+.15,speed:speed*.1,grounded:started && !paused && !airborne};
+  if(trails.update(x,z,time,vehicle,weather.wind,weather.trafficLights,weather,driver)){
+    car.vx=car.vy=speed=0;
+    audio?.updateSiren(Infinity);
+    setPause(true,true);
+  }
 
 }else world.updateGrass(suv);
 puddles.update(started&&!paused?dt:0,time,x,z,locationPicker.value,weather);
@@ -761,7 +766,12 @@ document.querySelector('#garage').onclick=()=>{
   picker.focus();
 };
 function clearKeys(){resetSteering();for(const key in keys)keys[key]=false;document.querySelectorAll('.active').forEach(b=>b.classList.remove('active'))}
-function setPause(value){paused=value;clearKeys();frameCount=frameSum=0;
+function setPause(value,trafficStop=false){
+  if(!value || trafficStop || !paused){
+    document.querySelector('#pause-title').textContent=trafficStop?'Pulled over · warning issued':'Paused';
+    document.querySelector('#resume').textContent=trafficStop?'Continue driving':'Resume drive';
+  }
+  paused=value;clearKeys();frameCount=frameSum=0;
   fpsReadout.hidden=!touchDevice||!lastDriveFPS;fpsReadout.textContent=lastDriveFPS?'Recent driving · '+lastDriveFPS+' FPS':'';document.querySelector('#paused').hidden=!value;document.querySelector('#pause').textContent=value?'Resume':'Pause';audio?.setEnabled(sound&&!paused);
 if(value)document.querySelector('#resume').focus();
 else{document.querySelector('#paused details').open=false;document.querySelector('#pause').focus();}}document.querySelector('#pause').onclick=()=>{if(!started)return;setPause(!paused)};document.querySelector('#resume').onclick=()=>setPause(false);addEventListener('blur',()=>{if(started)setPause(true)});document.addEventListener('visibilitychange',()=>{if(document.hidden&&started)setPause(true)});

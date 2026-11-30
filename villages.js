@@ -48,6 +48,23 @@ function trafficChoice(category,townIndex,alpine){
   return {model,ready:trafficGeometry.get(model)};
 }
 
+// Signed clearance on the separating axes of the two oriented vehicle footprints.
+function patrolClearance(at,yaw,model,x,z,driver){
+  const px=Math.sin(driver.heading),pz=-Math.cos(driver.heading);
+  const fx=-Math.sin(yaw),fz=-Math.cos(yaw);
+  const shift=(driver.front-driver.rear)*.5,half=(driver.front+driver.rear)*.5;
+  const dx=at.x-x-px*shift,dz=at.z-z-pz*shift;
+  let gap=-Infinity,nx=0,nz=0;
+  for(const [ax,az] of [[px,pz],[-pz,px],[fx,fz],[-fz,fx]]){
+    const along=dx*ax+dz*az;
+    const radius=half*Math.abs(px*ax+pz*az)+driver.width*Math.abs(px*az-pz*ax)
+      +model.length*.5*Math.abs(fx*ax+fz*az)+model.width*.5*Math.abs(fx*az-fz*ax);
+    const separation=Math.abs(along)-radius;
+    if(separation>gap){gap=separation;const sign=along<0?-1:1;nx=ax*sign;nz=az*sign;}
+  }
+  return {gap,nx,nz};
+}
+
 export function createVillages(root,{region,trailCenter,terrain,waterSurface=()=>-Infinity,riverBankDistance,paddyContains,cottage}){
   const locations=new Map();
   const names={country:['Mill End','Willowbank','Stonebridge','Lower Ashby'],ridge:['Pine Crossing','Cedar Gap','High Fell','Juniper Pass']};
@@ -311,7 +328,9 @@ export function createVillages(root,{region,trailCenter,terrain,waterSurface=()=
     root.add(group);
     return {town,group,obstacles,traffic,disposable,pavement};
   }
-  function update(time,x,z,lightLevel=0,weather){
+  let caught=false;
+  function update(time,x,z,lightLevel=0,weather,driver){
+    caught=false;
     const town=nearest(z);
     if(lastX!==undefined && Math.hypot(x-lastX,z-lastZ)>180)clear();
     lastX=x;lastZ=z;
@@ -340,11 +359,11 @@ export function createVillages(root,{region,trailCenter,terrain,waterSurface=()=
     const dt=previousTime===null?0:Math.max(0,Math.min(.1,time-previousTime));previousTime=time;clock=time;
     nearestLamp=null;lampDistance=65;
     fresh=false;
-    if(active)advance(active,time,x,z,lightLevel,weather,dt);
+    if(active)advance(active,time,x,z,lightLevel,weather,dt,driver);
     for(const town of retired){
       if(!town.traffic.includes(patrol) && !town.traffic.some(s=>s.car.visible && Math.hypot(s.car.position.x-x,s.car.position.z-z)<110)){
         release(town);retired.delete(town);
-      }else advance(town,time,x,z,lightLevel,weather,dt);
+      }else advance(town,time,x,z,lightLevel,weather,dt,driver);
     }
     if(nearestLamp){
       const {car,model}=nearestLamp,dir=car.rotation.y;
@@ -354,8 +373,9 @@ export function createVillages(root,{region,trailCenter,terrain,waterSurface=()=
       roadBeam.target.position.set(p.x+dx*15,p.y-.6,p.z+dz*15);
     }
     roadBeam.intensity=nearestLamp?52*lightLevel:0;
+    return caught;
   }
-  function advance({traffic,obstacles},time,x,z,lightLevel,weather,dt){
+  function advance({traffic,obstacles},time,x,z,lightLevel,weather,dt,driver){
     for(const s of traffic){
       const {route:loop,length}=s;
       if(s.lamps){
@@ -363,6 +383,12 @@ export function createVillages(root,{region,trailCenter,terrain,waterSurface=()=
         const d=Math.hypot(x-s.car.position.x,z-s.car.position.z);
         if(s.car.visible && d<lampDistance){nearestLamp=s;lampDistance=d;}
         s.lamps.hazards.visible=time<s.halt && (time-s.lastImpact)%1<.5;
+      }
+      if(s.parked){
+        if(Math.hypot(x-s.car.position.x,z-s.car.position.z)<105)continue;
+        const entry=loop.getPointAt(Math.min(1,s.distance/length));
+        if(Math.hypot(entry.x-x,entry.z-z)<100)s.distance=(s.distance+length*.5)%length;
+        s.parked=false;
       }
       const u=Math.min(1,s.distance/length),p=loop.getPointAt(u),dir=loop.getTangentAt(u);
       if(s.distance>length){
@@ -391,7 +417,9 @@ export function createVillages(root,{region,trailCenter,terrain,waterSurface=()=
       const waterDrag=1/(1+depth*(['truck','bus','lorry'].includes(s.model.category)?1.7:2.6));
       const wetGrip=1-.14*(weather?.wet??0);
       const target=s.halt>time || yieldToPlayer || lead?0:s.cruise*(1-.40*s.damage)*waterDrag*wetGrip;
-      const pursuitSpeed=range<4 || s.halt>time?0:Math.min(17,2+(range-3)*1.4)*waterDrag*wetGrip;
+      const sameLevel=chasing && driver?.grounded && Math.abs(position.y-driver.y)<1.6;
+      const room=sameLevel?patrolClearance(position,s.car.rotation.y,s.model,x,z,driver).gap:range-3.5;
+      const pursuitSpeed=s.halt>time?0:T.MathUtils.clamp((room-.65)*2.4,0,17)*waterDrag*wetGrip;
       s.speed=T.MathUtils.damp(s.speed,chasing?pursuitSpeed:target,(target===0?8:2)*wetGrip,dt);
       const wet=weather?.wet??0,dirt=!isPaved(groundPoint.x,groundPoint.z) && depth<.045?s.speed*dt*.016:0;
       const rinse=Math.exp(-dt*(Math.min(1,depth*1.8)+(weather?.rain??0)*.025));
@@ -436,6 +464,19 @@ export function createVillages(root,{region,trailCenter,terrain,waterSurface=()=
       }
       if(chasing){v.x+=s.slide.x*dt;v.z+=s.slide.y*dt;}else{v.x+=s.offset.x;v.z+=s.offset.y;}
       s.vx+=s.slide.x;s.vz+=s.slide.y;
+      if(sameLevel){
+        const yaw=Math.atan2(-ahead.x,-ahead.z)+s.yawOffset;
+        const {gap,nx,nz}=patrolClearance(v,yaw,s.model,x,z,driver);
+        if(gap<.45){
+          v.x+=nx*(.45-gap);v.z+=nz*(.45-gap);
+          s.speed=0;s.slide.set(0,0);s.vx=s.vz=0;
+        }
+        s.stoppedFor=gap<1.6 && driver.speed<.7?s.stoppedFor+dt:0;
+        if(s.stoppedFor>=2){
+          s.parked=true;s.speed=s.vx=s.vz=0;s.slide.set(0,0);s.offset.set(0,0);
+          caught=true;stopPursuit();
+        }
+      }else if(chasing)s.stoppedFor=0;
       const axle=s.model.length*.34,track=s.model.width*.35;
       const height=(forward,across)=>terrain(v.x+ahead.x*forward-ahead.z*across,v.z+ahead.z*forward+ahead.x*across);
       const frontLeft=height(axle,-track),frontRight=height(axle,track),rearLeft=height(-axle,-track),rearRight=height(-axle,track);
@@ -488,7 +529,7 @@ export function createVillages(root,{region,trailCenter,terrain,waterSurface=()=
               }
               patrol.awaitArrival=false;patrol.car.visible=true;
             }
-            patrol.lastSight=clock;patrol.car.userData.pursuing=true;
+            patrol.parked=false;patrol.stoppedFor=0;patrol.lastSight=clock;patrol.car.userData.pursuing=true;
           }
         }
         s.lastImpact=clock;
