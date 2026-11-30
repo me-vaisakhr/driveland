@@ -36,6 +36,8 @@ function trafficFinish(condition,police){
   };
   return paint;
 }
+// Traffic assets use metres. The playable vehicles use 1.3 world units per metre.
+const trafficScale=1.3;
 const trafficGeometry=new Map();
 function trafficChoice(category,townIndex,alpine){
   const choices=detailedTraffic.filter(model=>model.category===category);
@@ -45,7 +47,7 @@ function trafficChoice(category,townIndex,alpine){
     const light=globalThis.matchMedia?.('(pointer: coarse)').matches??false;
     trafficGeometry.set(model,model.geometry(light));
   }
-  return {model,ready:trafficGeometry.get(model)};
+  return {asset:model,model:{...model,length:model.length*trafficScale,width:model.width*trafficScale,height:model.height*trafficScale},ready:trafficGeometry.get(model)};
 }
 
 // Signed clearance on the separating axes of the two oriented vehicle footprints.
@@ -261,9 +263,9 @@ export function createVillages(root,{region,trailCenter,terrain,waterSurface=()=
     mainPoints.push([0,town.south]);
     const main=curve(mainPoints);
     const sideStreet=curve([[0,35],[-5,40],[-13,41],[-20,36],[-22,27],[-22,0],[-22,-27],[-18,-37],[-10,-41],[-4,-38],[0,-33]]);
-    registerStreet(main,3.5,true);registerStreet(sideStreet,2.45,false);
-    yield* stripe(main,4.0,alpine?0x827768:0x897962,.068,true);
-    yield* stripe(main,3.50,alpine?0x686563:0x666565,.11,true);
+    registerStreet(main,4.1,true);registerStreet(sideStreet,2.45,false);
+    yield* stripe(main,4.55,alpine?0x827768:0x897962,.068,true);
+    yield* stripe(main,4.1,alpine?0x686563:0x666565,.11,true);
     yield* stripe(sideStreet,2.85,0x958a78,.15);yield* stripe(sideStreet,2.45,0x797571,.18);
     for(let along=16-town.north;along<town.south-17;along+=9)yield* stripe(curve([[0,along],[0,along+3.0]]),.052,0xc9c4a6,.22);
     const houseRows=[[-11,-19],[-11,1],[-11,22],[11,-31],[12,-12],[10,9],[12,29],[-32,-13],[-32,12]];
@@ -323,13 +325,13 @@ export function createVillages(root,{region,trailCenter,terrain,waterSurface=()=
     furniture.castShadow=true;group.add(furniture);disposable.push(furniture);
     // Each trip crosses the village boundary. The van takes the shop street.
     const routes=[0,1,2].map(slot=>{
-      const reverse=slot===2,lane=reverse?1.7:-1.7,points=[];
+      const reverse=slot===2,lane=reverse?2.05:-2.05,points=[];
       for(let z=-300;z<=300;z+=5){
         points.push([lane,z]);
       }
       if(slot===1){
         const entry=points.findIndex(p=>p[1]===-45),exit=points.findIndex(p=>p[1]===45);
-        points.splice(entry+1,exit-entry-1,[-1.7,-37],[-9,-41],[-18,-37],[-22,-27],[-22,0],[-22,27],[-20,36],[-13,41],[-5,40],[-1.7,35]);
+        points.splice(entry+1,exit-entry-1,[lane,-37],[-9,-41],[-18,-37],[-22,-27],[-22,0],[-22,27],[-20,36],[-13,41],[-5,40],[lane,35]);
       }
       return curve(reverse?points.reverse():points);
     });
@@ -339,8 +341,8 @@ export function createVillages(root,{region,trailCenter,terrain,waterSurface=()=
     ];
     const traffic=schedule.map(([category,routeIndex,progress,cruise],i)=>{
       const route=routes[routeIndex],length=route.getLength();
-      const {model,ready}=trafficChoice(category,town.index+Number(i===3),alpine);
-      const car=new T.Group();car.name='Village traffic';group.add(car);
+      const {asset,model,ready}=trafficChoice(category,town.index+Number(i===3),alpine);
+      const car=new T.Group();car.name='Village traffic';car.scale.setScalar(trafficScale);group.add(car);
       car.userData={model:model.name,category:model.category,width:model.width,length:model.length,height:model.height};
       const state={car,model,route,length,distance:progress*length,cruise,offset:new T.Vector2(),slide:new T.Vector2(),yawOffset:0,spin:0,lastImpact:-Infinity,damage:0,speed:0,halt:0,vx:0,vz:0,obstacle:{kind:'vehicle',model:model.name}};
       state.condition=new T.Vector3();
@@ -357,7 +359,7 @@ export function createVillages(root,{region,trailCenter,terrain,waterSurface=()=
             section.name='Patrol lightbar';car.add(section);
           }
         }
-        state.body=body;state.lamps=installLamps(car,model);
+        state.body=body;state.lamps=installLamps(car,asset);
         state.lamps.fixtures.visible=false;
       });
       return state;
@@ -411,7 +413,7 @@ export function createVillages(root,{region,trailCenter,terrain,waterSurface=()=
       const {car,model}=nearestLamp,dir=car.rotation.y;
       const dx=-Math.sin(dir),dz=-Math.cos(dir),p=car.position;
       if(!roadBeam.parent)root.add(roadBeam,roadBeam.target);
-      roadBeam.position.set(p.x+dx*model.length*.48,p.y+.85,p.z+dz*model.length*.48);
+      roadBeam.position.set(p.x+dx*model.length*.48,p.y+.85*trafficScale,p.z+dz*model.length*.48);
       roadBeam.target.position.set(p.x+dx*15,p.y-.6,p.z+dz*15);
     }
     roadBeam.intensity=nearestLamp?52*lightLevel:0;
@@ -606,7 +608,7 @@ export function createVillages(root,{region,trailCenter,terrain,waterSurface=()=
           // authored shading everywhere outside the contact patch.
           const inward=new T.Vector3(-nx,0,-nz).applyQuaternion(s.car.getWorldQuaternion(new T.Quaternion()).invert());
           const normals=s.body.geometry.attributes.normal,normal=new T.Vector3();
-          const reach=halfWidth+.55+Math.min(.85,impact*.055);
+          const reach=halfWidth/trafficScale+.55+Math.min(.85,impact*.055);
           const crush=Math.min(.7,(impact-2)*.055);
           for(let i=0;i<attr.count;i++){
             const x=attr.getX(i),y=attr.getY(i),z=attr.getZ(i);

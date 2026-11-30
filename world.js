@@ -1068,12 +1068,14 @@ function createRuralLife(){
     nx=len?nx/len:Math.cos(s.heading);nz=len?nz/len:-Math.sin(s.heading);
     const side=nx*Math.sin(s.heading)+nz*Math.cos(s.heading);
     s.impact={vx:nx*push,vz:nz*push,vy:fatal?Math.min(2.5,push*.19):0,y:ruralHeight(s.x,s.z),
+      strength:Math.min(1,push/9),fore:nx*Math.cos(s.heading)-nz*Math.sin(s.heading),
+      headAtHit:s.head,gazeAtHit:s.glance,strideAtHit:s.gait,landedAt:null,
       rollSide:side===0?(Math.sin(s.phase)>0?1:-1):Math.sign(side),
       spin:T.MathUtils.clamp(side*push*.23,-3.6,3.6),age:0,grounded:!fatal,settled:false};
-    if(!fatal)return;
+    if(!fatal){s.staggerAt=t;s.staggerSide=s.impact.rollSide;s.staggerStrength=Math.min(.32,push*.12);return;}
     // Preserve the animal's travel before the strike as part of its momentum.
     s.impact.vx+=Math.cos(s.heading)*s.speed*.6;s.impact.vz-=Math.sin(s.heading)*s.speed*.6;
-    s.mode='dead';s.speed=0;s.head=-.2;
+    s.mode='dead';s.speed=0;
     fallen.set(s.key,{x:s.x,z:s.z,heading:s.heading,impact:s.impact});
   }
   function advanceImpact(s,dt,obstacles){
@@ -1100,11 +1102,11 @@ function createRuralLife(){
       if(m.grounded)m.y=floor;
       else{
         m.vy-=9.81*h;m.y+=m.vy*h;
-        if(m.y<=floor){m.y=floor;m.grounded=true;m.vy=0;m.vx*=.80;m.vz*=.80;}
+        if(m.y<=floor){m.landedAt=m.age;m.y=floor;m.grounded=true;m.vy=0;m.vx*=.80;m.vz*=.80;}
       }
       if(dead){s.heading+=m.spin*h;m.spin*=Math.exp(-(m.grounded?5:.8)*h);}
       m.age+=h;
-      if(m.grounded && Math.hypot(m.vx,m.vz)<.045 && (!dead||m.age>.6)){
+      if(m.grounded && Math.hypot(m.vx,m.vz)<.045 && (!dead||m.age>(m.landedAt??0)+1.15)){
         m.settled=true;m.vx=m.vz=m.spin=0;break;
       }
     }
@@ -1183,7 +1185,7 @@ function createRuralLife(){
     if(dead){
       const old=s.impact;
       impact(s,t,dx+first.nx*.32,dz+first.nz*.32,speed,v.mass??1450,true);
-      s.impact.rollSide=old.rollSide;s.impact.age=Math.max(.5,old.age);
+      s.impact.rollSide=old.rollSide;s.impact.wasDown=true;
       return;
     }
     impact(s,t,dx+first.nx*.32,dz+first.nz*.32,speed,v.mass??1450,fatal);
@@ -1362,9 +1364,17 @@ function createRuralLife(){
           }
           terrainTilt.setFromUnitVectors(up,s.floorNormal);pose.quaternion.premultiply(terrainTilt);
         }
+        const m=s.impact;
+        const fall=dead?(m.wasDown?1:T.MathUtils.smoothstep(m.age,0,.62-.23*m.strength)):0;
+        // Angular follow-through starts again at ground contact and dies out at rest.
+        const landing=dead && m.landedAt!==null?m.age-m.landedAt:0;
+        const recoil=dead && !m.settled?Math.sin(landing*14)*Math.exp(-landing*5)*m.strength:0;
+        const staggerAge=t-(s.staggerAt??-10);
+        const stagger=!dead && staggerAge>=0 && staggerAge<.65?s.staggerStrength*Math.sin(staggerAge*11)*Math.exp(-staggerAge*6):0;
+        if(stagger)pose.rotateX(stagger*s.staggerSide);
         if(dead){
-          const m=s.impact,fall=T.MathUtils.smoothstep(m.age,0,.5),roll=m.rollSide*1.55*fall;
-          pose.rotation.set(roll,s.heading,0,'YXZ');
+          const roll=m.rollSide*((1.48+.09*Math.sin(s.phase))*fall+.24*recoil);
+          pose.rotation.set(roll,s.heading,m.fore*(.28*Math.sin(fall*Math.PI)*m.strength+.13*recoil),'YXZ');
           // Align a resting body with the actual hillside. Rotate about the
           // torso, so its centre follows the impact trajectory through the fall.
           if(m.grounded){
@@ -1386,13 +1396,15 @@ function createRuralLife(){
           browsing?(biting?-1.02+.12*Math.sin(attention*3.1):-.16+.12*Math.sin(attention)):
           isDeer?(biting?-1.58+.12*Math.sin(attention*2):.12):species==='monkey'?.22*Math.sin(attention*1.2):
           -.10-.18*Math.max(0,Math.sin(attention));
-        s.head+=(raised-s.head)*(1-Math.exp(-10*dt));
+        if(dead){
+          s.head=T.MathUtils.lerp(m.headAtHit,-.38+.14*Math.sin(s.phase),fall)-m.fore*(.36*Math.sin(fall*Math.PI)+.24*recoil);
+        }else s.head+=(raised-s.head)*(1-Math.exp(-10*dt));
         let glance=dead?0:.27*Math.sin(attention*.78)+.09*Math.sin(attention*2.22);
         if(s.mode==='alert')glance=T.MathUtils.clamp(Math.atan2(Math.sin(Math.atan2(dz,-dx)-s.heading),Math.cos(Math.atan2(dz,-dx)-s.heading)),-.85,.85);
-        s.glance=dead?0:s.glance+(glance-s.glance)*(1-Math.exp(-7*dt));
+        s.glance=dead?T.MathUtils.lerp(m.gazeAtHit,-m.rollSide*.35,fall)+m.rollSide*.18*recoil:s.glance+(glance-s.glance)*(1-Math.exp(-7*dt));
         const dip=!dead && (browsing||isDeer)?T.MathUtils.smoothstep(-s.head,.25,1.22)*.25:0;
         limb.position.set(profile.head[0],profile.head[1]-dip,0);
-        limb.scale.set(1,1,1);limb.rotation.set(0,s.glance,s.head);
+        limb.scale.set(1,1,1);limb.rotation.set(0,s.glance,s.head-stagger*.65);
         limb.updateMatrix();meshes[1].setMatrixAt(i,matrix.multiplyMatrices(pose.matrix,limb.matrix));
         const fastFeet=isDeer||species==='fox'||species==='tiger'||species==='monkey'?boundFeet:trotFeet;
         const stance=.66-.19*pace,motion=T.MathUtils.smoothstep(s.speed,0,.44);
@@ -1411,6 +1423,13 @@ function createRuralLife(){
             foot.applyMatrix4(inverseBody);legDir.subVectors(foot,limb.position);
             limb.scale.y=legDir.length()/profile.hip[1];
             limb.quaternion.setFromUnitVectors(down,legDir.normalize());
+          }else{
+            const side=j%2?1:-1,front=j<2?1:-1;
+            const phase=m.strideAtHit+walkFeet[j]*2*Math.PI;
+            const trailing=.33*Math.sin(phase)*Math.sin(Math.PI*fall);
+            const fold=.42+.20*Math.sin(s.phase+j*1.7)+(side===m.rollSide?.28:0);
+            limb.rotation.set(m.rollSide*(fold*fall+.22*recoil),0,
+              front*(.40+.25*Math.cos(phase))*fall+trailing-m.fore*.26*recoil);
           }
           limb.updateMatrix();meshes[2].setMatrixAt(i*4+j,matrix.multiplyMatrices(pose.matrix,limb.matrix));
         }
