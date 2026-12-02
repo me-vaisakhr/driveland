@@ -37,6 +37,7 @@ const fleet={
   hilux83:{footprint:[1.37,2.91,3.78,1560],label:'1983 Toyota Hilux',description:'Classic pickup · gentle acceleration',power:.84,turn:1.02,grip:1.08,limit:174,intake:1.05},
   fj:{footprint:[1.24,2.84,3.28,1970],label:'Toyota FJ Cruiser',description:'Deep wading · balanced handling',power:1,turn:1,grip:1,limit:200,intake:2.4},
   pickup:{footprint:[1.26,3.28,3.63,1910],label:'Toyota Hilux Mk8',description:'Steady on loose sand · wide turns',power:.91,turn:.86,grip:1.21,limit:188,intake:1.28},
+  raider:{footprint:[1.28,2.36,2.72,1430],label:"Wrangler Gravel Raid",description:"Short-wheelbase rally raid · quick rotation and strong gravel grip",power:1.43,turn:1.16,grip:1.18,limit:273,brakes:210,driftGrip:.76,intake:1.15},
   cabrio:{footprint:[1.28,2.36,2.72,1390],label:'1987 Jeep Wrangler YJ',description:'Short wheelbase · tight turns',power:1.02,turn:1.18,grip:1.08,limit:180,intake:1.08}
 };
 const picker=document.querySelector('#vehicle'),models=new Map();

@@ -10,6 +10,8 @@ const finish = [
 const assets={stagecar:'stage-mesh.gz',hilux83:'hilux83-mesh.gz',fj:'fj-mesh.gz',pickup:'pickup-mesh.gz',cabrio:'cabrio-mesh.gz'};
 export function createSUV(model='fj') {
   const rally=model==='rally';
+  const raider=model==='raider';
+  if(raider)model='cabrio';
   if(rally)model='pickup';
   const group=new T.Group(), wheels=[];
   const scale=.013, centerZ=-16.75;
@@ -26,10 +28,22 @@ export function createSUV(model='fj') {
     pivot.add(wheel);group.add(pivot);wheels.push({pivot,wheel,front:axle<0});
   }
   const materials=finish.map((color,id)=>new T.MeshStandardMaterial({
-    color:id===6 && model==="stagecar"?0xece6db:id===6 && rally?0xe52e1b:id===6 && model==='pickup'?0xbc6940:id===6 && model==='cabrio'?0x248a99:color,metalness:[8,14,18].includes(id)?.78:id===6?.23:.06,
+    color:id===6 && model==="stagecar"?0xece6db:id===6 && raider?0xed9234:id===6 && rally?0xe52e1b:id===6 && model==='pickup'?0xbc6940:id===6 && model==='cabrio'?0x248a99:color,metalness:[8,14,18].includes(id)?.78:id===6?.23:.06,
     roughness:[6,7,8,9,14,15,17,21,22].includes(id)?.21:.65,
     transparent:id===9||id===21,opacity:id===9?.25:id===21?.8:1,depthWrite:id!==9
   }));
+  // Project the door markings onto the original panel coordinates so the
+  // number follows the door skin through dents and stays under its mud layer.
+  let racePlate;
+  if(model==='stagecar'){
+    const canvas=document.createElement('canvas');canvas.width=384;canvas.height=256;
+    const ink=canvas.getContext('2d');
+    ink.fillStyle='#f7f3e7';ink.fillRect(0,0,384,256);
+    ink.fillStyle='#182b42';ink.fillRect(0,0,384,62);
+    ink.fillStyle='#fff';ink.font='bold 42px Arial';ink.textAlign='center';ink.fillText('DRIVELAND',192,47);
+    ink.fillStyle='#192536';ink.font='italic 900 211px Arial';ink.fillText('13',181,239);
+    racePlate=new T.CanvasTexture(canvas);racePlate.colorSpace=T.SRGBColorSpace;racePlate.anisotropy=4;
+  }
   // Each side keeps separate lower-sill and door-height deposits.
   const dust=new Float32Array(4),mud=new Float32Array(4);
   const dirtyMaterials=new Map();
@@ -62,6 +76,35 @@ export function createSUV(model='fj') {
         diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.16,.095,.038),flecks*.95);
         `).replace('#include <roughnessmap_fragment>','#include <roughnessmap_fragment>\nroughnessFactor=mix(roughnessFactor,.93,max(dusty,flecks));');
     };
+    if(racePlate && id===6){
+      const applyDirt=mat.onBeforeCompile;
+      mat.customProgramCacheKey=()=>'stage-13-livery';
+      mat.onBeforeCompile=shader=>{
+        applyDirt(shader);shader.uniforms.racePlate={value:racePlate};
+        shader.vertexShader='attribute vec3 factoryPosition; varying vec3 paintPos;\n'+shader.vertexShader
+          .replace('bodyPoint=position;', 'bodyPoint=position;paintPos=factoryPosition;');
+        shader.fragmentShader='uniform sampler2D racePlate; varying vec3 paintPos;\n'+shader.fragmentShader
+          .replace('vec2 uvGrit=', `
+            float sweep=paintPos.z+(1.04-paintPos.y)*2.1+(1.-abs(paintPos.x))*.60;
+            vec3 white=vec3(.87,.85,.78),red=vec3(.72,.027,.014),navy=vec3(.016,.036,.074);
+            vec3 livery=mix(white,red,smoothstep(-.12,-.08,sweep));
+            livery=mix(livery,navy,smoothstep(.95,1.,sweep));
+            float slash=1.-smoothstep(.04,.065,abs(sweep-1.35));
+            livery=mix(livery,vec3(1.,.51,.035),slash);
+            float bonnet=1.-smoothstep(-1.42,-1.3,paintPos.z);
+            float stripe=abs(paintPos.x+.27+.20*(paintPos.z+1.5));
+            vec3 hood=mix(navy,white,smoothstep(.36,.38,stripe));
+            hood=mix(hood,red,1.-smoothstep(.038,.052,abs(stripe-.45)));
+            livery=mix(livery,hood,bonnet);
+            float skirt=(1.-smoothstep(.42,.47,paintPos.y))*smoothstep(.86,1.02,abs(paintPos.x));
+            livery=mix(livery,navy,skirt);
+            vec2 plateUV=vec2(.5-sign(paintPos.x)*(paintPos.z+.52)/1.02,(paintPos.y-.56)/.60);
+            if(abs(paintPos.x)>1.02 && all(greaterThanEqual(plateUV,vec2(0.))) && all(lessThanEqual(plateUV,vec2(1.))))
+              livery=texture2D(racePlate,plateUV).rgb;
+            diffuseColor.rgb=livery;
+            vec2 uvGrit=`);
+      };
+    }
     dirtyMaterials.set(id,mat);
   }
   function soil(dt,tires,travel,speed,slip,airborne){
@@ -236,7 +279,7 @@ export function createSUV(model='fj') {
         }
         geo.computeBoundingSphere();geo.boundingSphere.radius+=1;
         panels.push({geo,blocks,base:positions.slice(),normals:normals.slice(),dirty:false});
-        if(glassFinish.has(material))geo.setAttribute('factoryPosition',geo.attributes.position.clone());
+        if(glassFinish.has(material) || (racePlate && material===6))geo.setAttribute('factoryPosition',geo.attributes.position.clone());
       }
       const mesh=new T.Mesh(geo,(!wheelId && (glassFinish.get(material)||dirtyMaterials.get(material))) || materials[material]);mesh.castShadow=material!==9&&material!==21;mesh.receiveShadow=true;
       (wheelId?wheels[wheelId-1].wheel:group).add(mesh);
@@ -261,19 +304,58 @@ export function createSUV(model='fj') {
       }
     }
     if(model==='stagecar'){
-      const red=new T.MeshStandardMaterial({color:0xb92d25,roughness:.42});
-      const box=(w,h,d,x,y,z,mat)=>{const mesh=new T.Mesh(new T.BoxGeometry(w,h,d),mat);mesh.position.set(x,y,z);group.add(mesh);};
-      box(2.15,.09,.35,0,1.48,2.19,red);
-      for(const side of [-1,1])box(.09,.30,.19,side*.73,1.32,2.19,materials[3]);
-      for(const x of [-.54,-.18,.18,.54]){
-        const lamp=new T.Mesh(new T.CylinderGeometry(.16,.17,.13,12),materials[22]);
-        lamp.rotation.x=Math.PI/2;lamp.position.set(x,.72,-2.85);group.add(lamp);
+      const red=new T.MeshStandardMaterial({color:0xbd3126,roughness:.38});
+      const graphite=new T.MeshStandardMaterial({color:0x202830,roughness:.65});
+      const alloy=new T.MeshStandardMaterial({color:0xe6e1cf,metalness:.38,roughness:.44});
+      const box=(w,h,d,x,y,z,mat,parent=group)=>{
+        const mesh=new T.Mesh(new T.BoxGeometry(w,h,d),mat);
+        mesh.position.set(x,y,z);mesh.castShadow=mesh.receiveShadow=true;parent.add(mesh);return mesh;
+      };
+      box(2.28,.065,.38,0,1.66,2.28,graphite).rotation.x=-.09;
+      for(const side of [-1,1]){
+        box(.075,.32,.20,side*.74,1.52,2.26,graphite);
+        box(.055,.20,.44,side*1.14,1.68,2.28,red);
+        // Raised louvres follow the rake of the bonnet.
+        for(let j=0;j<3;j++)box(.31,.033,.071,side*.52,1.19+j*.018,-2.12+j*.12,graphite).rotation.x=-.14;
       }
-      const canvas=document.createElement('canvas');canvas.width=256;canvas.height=192;
-      const ctx=canvas.getContext('2d');ctx.fillStyle='#b32a22';ctx.fillRect(0,0,256,192);ctx.fillStyle='white';ctx.font='bold italic 155px Arial';ctx.textAlign='center';ctx.fillText('13',126,151);
-      const map=new T.CanvasTexture(canvas);map.colorSpace=T.SRGBColorSpace;
-      const plate=new T.Mesh(new T.PlaneGeometry(.96,.72),new T.MeshStandardMaterial({map}));
-      plate.rotation.x=-Math.PI/2;plate.position.set(0,1.88,0);group.add(plate);
+      // A sloped scoop sits against the curved roof with its mouth facing forward.
+      box(.55,.115,.39,0,1.835,-.44,graphite).rotation.x=.10;
+      box(.61,.044,.45,0,1.909,-.44,alloy).rotation.x=.10;
+      box(.70,.10,.11,0,.69,-2.89,graphite);
+      for(const x of [-.52,-.175,.175,.52]){
+        const housing=new T.Mesh(new T.CylinderGeometry(.172,.16,.15,16),graphite);
+        housing.rotation.x=-Math.PI/2;housing.position.set(x,.78,-2.92);group.add(housing);
+        const lens=new T.Mesh(new T.CylinderGeometry(.14,.14,.018,16),materials[22]);
+        lens.rotation.copy(housing.rotation);lens.position.set(x,.78,-3.002);group.add(lens);
+      }
+      const spokes=new T.BoxGeometry(.052,.052,.22),hub=new T.CylinderGeometry(.081,.081,.055,12);
+      for(const {pivot,wheel} of wheels){
+        const side=Math.sign(pivot.position.x);
+        box(.39,.36,.05,pivot.position.x,.29,pivot.position.z+.405,red);
+        const center=new T.Mesh(hub,graphite);center.rotation.z=Math.PI/2;
+        center.position.x=side*.119;wheel.add(center);
+        for(let k=0;k<8;k++){
+          const a=k*Math.PI/4,r=.16,spoke=new T.Mesh(spokes,alloy);
+          spoke.position.set(side*.115,Math.sin(a)*r,Math.cos(a)*r);
+          spoke.rotation.x=-a;wheel.add(spoke);
+        }
+      }
+      const plate=new T.Mesh(new T.PlaneGeometry(.98,.66),new T.MeshStandardMaterial({map:racePlate}));
+      plate.rotation.x=-Math.PI/2;plate.position.set(0,1.88,.34);group.add(plate);
+    }
+    if(raider){
+      const brace=new T.Mesh(new T.BoxGeometry(1.63,.13,.14),materials[3]);
+      brace.position.set(0,1.05,-2.46);group.add(brace);
+      for(const x of [-.59,-.20,.20,.59]){
+        const light=new T.Mesh(new T.CylinderGeometry(.16,.18,.145,16),[materials[3],materials[22],materials[3]]);
+        light.rotation.x=-Math.PI/2;light.position.set(x,1.24,-2.48);group.add(light);
+      }
+      const card=document.createElement('canvas');card.width=256;card.height=160;
+      const ctx=card.getContext('2d');ctx.fillStyle='#24353c';ctx.fillRect(0,0,256,160);
+      ctx.fillStyle='#fff2d0';ctx.font='italic bold 134px Arial';ctx.textAlign='center';ctx.fillText('42',123,127);
+      const map=new T.CanvasTexture(card);map.colorSpace=T.SRGBColorSpace;
+      const number=new T.Mesh(new T.PlaneGeometry(.90,.56),new T.MeshStandardMaterial({map}));
+      number.rotation.x=-Math.PI/2;number.position.set(0,1.55,-1.58);group.add(number);
     }
     if(rally){
       // A bed-mounted spare, race number and gravel flaps distinguish the rally build.
