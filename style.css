@@ -133,3 +133,8 @@ body:has(#intro[hidden]):has(#paused[hidden]),body:has(#intro[hidden]):has(#paus
 
 #jump-preview{position:fixed;pointer-events:none;left:max(1rem,env(safe-area-inset-left));top:calc(5.1rem + env(safe-area-inset-top));background:#193029d9;color:#fff5df;border:1px solid #c6c4a94d;border-radius:.75rem;padding:.48rem .65rem;font:600 .78rem system-ui;z-index:3}
 #jump-preview canvas{position:static;display:block;width:9rem;height:2.5rem;pointer-events:none}
+
+.grade-key{display:flex;justify-content:space-between;font:500 .7rem system-ui}
+.grade-key b{display:flex;align-items:center;gap:.22rem}
+.grade-key b::before{content:"";width:.6rem;height:.25rem;background:#ffae33;transform:rotate(-25deg)}
+.grade-key b+b::before{background:#42dcfc;transform:rotate(25deg)}

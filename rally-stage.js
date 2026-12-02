@@ -144,6 +144,49 @@ export function createRallyStage(forest){
     mesh.castShadow=type==='pine'||type==='birch';mesh.receiveShadow=true;group.add(mesh);
   }
   surface(road,ru,ri,'trail_gravel.jpg',0xf1d6b3,shades);
+  // The guide uses the same longitudinal samples as the gravel ribbon and tires.
+  const guidePositions=[],guideUV=[],grades=[],guideIndices=[];
+  for(const feature of landmarks){
+    const extent=Math.ceil(feature.half/spacing)+1;
+    const first=Math.max(0,feature.index-extent),last=Math.min(path.length-1,feature.index+extent);
+    for(let i=first;i<=last;i++){
+      const point=path[i],dir=tangent(i);
+      const slope=(stageHeight(point.x+dir.x,point.z+dir.z)-stageHeight(point.x-dir.x,point.z-dir.z))*.5;
+      for(const side of [-1,1]){
+        const x=point.x-dir.z*side*1.65,z=point.z+dir.x*side*1.65;
+        const k=guidePositions.length/3;
+        guidePositions.push(x,stageHeight(x,z)+.135,z);
+        guideUV.push(side,(i-first)*spacing);grades.push(slope);
+        if(i>first && side===1)guideIndices.push(k-3,k-1,k,k-3,k,k-2);
+      }
+    }
+  }
+  const guideGeometry=new T.BufferGeometry();
+  guideGeometry.setAttribute('position',new T.Float32BufferAttribute(guidePositions,3));
+  guideGeometry.setAttribute('uv',new T.Float32BufferAttribute(guideUV,2));
+  guideGeometry.setAttribute('grade',new T.Float32BufferAttribute(grades,1));
+  guideGeometry.setIndex(guideIndices);
+  const guideTime={value:0};
+  const guideMaterial=new T.ShaderMaterial({
+    transparent:true,depthWrite:false,side:T.DoubleSide,toneMapped:false,
+    uniforms:{time:guideTime},
+    vertexShader:`attribute float grade;varying vec2 lane;varying float incline;
+      void main(){lane=uv;incline=grade;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}`,
+    fragmentShader:`uniform float time;varying vec2 lane;varying float incline;
+      void main(){
+        float phase=lane.y+abs(lane.x)*1.65-time*2.6;
+        float stroke=abs(mod(phase+2.7,5.4)-2.7);
+        float edge=max(fwidth(stroke),.035);
+        float border=1.-smoothstep(.52-edge,.52+edge,stroke);
+        float fill=1.-smoothstep(.34-edge,.34+edge,stroke);
+        float opacity=border*smoothstep(.011,.045,abs(incline))*(1.-smoothstep(.92,1.,abs(lane.x)));
+        if(opacity<.02)discard;
+        vec3 ink=incline>0.?vec3(1.,.57,.095):vec3(.14,.84,.99);
+        gl_FragColor=vec4(mix(vec3(.06,.10,.10),ink,fill),opacity*.88);
+      }`
+  });
+  const guides=new T.Mesh(guideGeometry,guideMaterial);
+  guides.name='Animated road grades';guides.renderOrder=1;guides.layers.set(1);group.add(guides);
   // Marshalled viewing areas face the road, with cameras and fans behind tape.
   const parts=new Map(),cylinder=new T.CylinderGeometry(1,1,1,7),ball=new T.SphereGeometry(1,8,6),box=new T.BoxGeometry();
   const person=new T.Object3D(),up=new T.Vector3(0,1,0);
@@ -302,7 +345,7 @@ export function createRallyStage(forest){
   try{best=Number(localStorage.getItem('driveland.ouninpohja.challengeBest'))||Infinity;}catch{}
   const formatTime=s=>Math.floor(s/60)+':'+(s%60).toFixed(1).padStart(4,'0');
   function reset(){
-    lastPreview=-Infinity;if(preview)preview.hidden=true;crowdClock=0;flashes.count=0;
+    guideTime.value=0;lastPreview=-Infinity;if(preview)preview.hidden=true;crowdClock=0;flashes.count=0;
     for(const fan of spectators){fan.engaged=false;fan.flashUntil=fan.shotAt=fan.wave=0;fan.yaw=fan.facing;fan.awake=true;}
     lastCalled=lastHazard=-1;next=10;elapsed=0;running=false;finished=false;}
   reset();
@@ -311,6 +354,7 @@ export function createRallyStage(forest){
     return {x:p.x*10,y:p.z*10,a:Math.atan2(dir.x,-dir.z)};
   }
   function update(x,z,dt,speed=0,announce=null,event=null,carY=stageHeight(x,z)+1,shutter=null){
+    guideTime.value+=dt;
     updateCrowd(x,carY,z,dt,Math.abs(speed),event,finished?null:shutter);
     const {index,d}=nearest(x,z);
     if(dt>0 && !finished){
