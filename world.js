@@ -1,3 +1,5 @@
+import {stageHeight,createRallyStage} from './rally-stage.js';
+export {createRallyStage};
 import * as T from './vendor/three.module.js';
 const gustClock={value:0},gustPower={value:.1},groundWet={value:0};
 export function setTerrainWeather(time,wind,wet){
@@ -59,12 +61,13 @@ function courseRelief(x,z){
   return 0;
 }
 export function terrainHeight(x,z){
+  if(region==="stage")return stageHeight(x,z);
   if(region==="circuit")return 0;
   if(region!=='coast')return ruralHeight(x,z);
   return beachHeight(x,z)+courseRelief(x,z)+dunes.reduce((v,[cx,cz,h])=>v+ridge(x,z,cx,cz,h),0);
 }
 export function waterSurface(x,z,t){
-  if(region==="circuit")return -Infinity;
+  if(region==="stage" || region==="circuit")return -Infinity;
   if(region!=='coast'){
     const anchor=riverAnchor(z),distance=Math.abs(z-riverAxis(x,anchor));
     if(distance<=riverRadius(x,anchor))return riverLevel(x,anchor);

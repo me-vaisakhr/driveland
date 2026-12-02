@@ -6,7 +6,7 @@ import {bonnetSmoke} from './smoke.js';
 import {createBeachAudio} from './audio.js';
 import * as T from './vendor/three.module.js';
 import {shore,step,waterDepth} from './physics.mjs';
-import {createDirtCircuit,circuitPosition,setTerrainWeather,riverFordZ,inVillage,trailSection,createTrails,setRegion,trailCenter,createWorld,terrainHeight,coast,washDistance,waterSurface} from './world.js';
+import {createRallyStage,createDirtCircuit,circuitPosition,setTerrainWeather,riverFordZ,inVillage,trailSection,createTrails,setRegion,trailCenter,createWorld,terrainHeight,coast,washDistance,waterSurface} from './world.js';
 import {furnishBeach} from './scenery.js';
 import {beachObjects} from './wildlife.js';
 import {createSUV} from './suv.js';
@@ -26,8 +26,10 @@ const beach=new T.Group();scene.add(beach);
 const world=createWorld(beach),trails=createTrails(scene,createVillages);
 const puddles=createPuddles(scene,terrainHeight,waterSurface,trailCenter,coast,(x,z)=>trails.isPaved(x,z));
 const locationPicker=document.querySelector('#destination');
+let stage=null,stageActive=false;
 let rural=false,circuit=null,lap=1,lapArc=0,lastAngle=0;
 const fleet={
+  stagecar:{footprint:[1.27,3.0,3.0,1370],label:"Corolla Stage Rally",description:"Gravel rally sedan · quick turn-in and strong acceleration",power:1.32,turn:1.18,grip:1.22,limit:240,intake:.75},
   rally:{footprint:[1.26,3.28,3.63,1910],label:"Hilux Rally Raid",description:"Dirt racer · quick acceleration and loose-surface grip",power:1.20,turn:1.07,grip:1.25,limit:213,intake:1.28},
   hilux83:{footprint:[1.37,2.91,3.78,1560],label:'1983 Toyota Hilux',description:'Classic pickup · gentle acceleration',power:.84,turn:1.02,grip:1.08,limit:174,intake:1.05},
   fj:{footprint:[1.24,2.84,3.28,1970],label:'Toyota FJ Cruiser',description:'Deep wading · balanced handling',power:1,turn:1,grip:1,limit:200,intake:2.4},
@@ -341,7 +343,7 @@ function collideCar(){
     const dx=Math.sin(car.a)*offset,dz=-Math.cos(car.a)*offset;
     const body={x:car.x/10+dx,z:car.y/10+dz,vx:car.vx,vz:car.vy};
     body.bottom=jumpY+.32;
-    (rural?trails.collide:collide)(body,1.18,(x,z,nx,nz,impact,obstacle,breaks)=>{
+    (stageActive?stage.collide:rural?trails.collide:collide)(body,1.18,(x,z,nx,nz,impact,obstacle,breaks)=>{
       if(impact<2 || time-(lastContact.get(obstacle)??-Infinity)<.2)return;
       lastContact.set(obstacle,time);
       const c=Math.cos(car.a),s=Math.sin(car.a),rx=x-car.x/10,rz=z-car.y/10;
@@ -425,7 +427,7 @@ function wheelSupport(t){
     const depth=Math.max(0,surface-floor)*edge;
     // The full swash band stays damp when a wave pulls back.
     const moisture=rural?Math.min(1,.18+depth*3):Math.min(1,Math.max(0,(x-coast(z)+10)/4.4));
-    const dryGrip=circuit?.visible?(Math.abs(circuitPosition(x,z).offset)<6?.97:.66):rural?(Math.abs(x-trailCenter(z))<3.4?.95:.76):1;
+    const dryGrip=stageActive?(stage.nearest(x,z).d<4.7?.97:.61):circuit?.visible?(Math.abs(circuitPosition(x,z).offset)<6?.97:.66):rural?(Math.abs(x-trailCenter(z))<3.4?.95:.76):1;
     const grip=dryGrip*(1-.24*Math.min(1,depth/.18))/(1+.38*depth*depth);
     tires.push({x,z,floor,depth,moisture,grip});
     heights.push(floor);depths.push(depth);
@@ -490,6 +492,7 @@ function intakeSubmerged(){
   return waterSurface(x,z,time)>=y;
 }
 function placeOnDryTrail(){
+  if(stageActive){Object.assign(car,stage.spawn(true));camX=car.x/10;camZ=car.y/10;return;}
   if(circuit?.visible){car.x=car.y=car.a=camX=camZ=lapArc=lastAngle=0;return;}
   const startZ=car.y/10,oldHeading=car.a;
   let best=null;
@@ -632,7 +635,7 @@ function advanceCar(dt){
     car.x+=car.vx*dt;car.y+=car.vy*dt;
   }else{
     const controls=crashReason || (support.depth>.5 && intakeSubmerged())?{}:keys;
-    const areaLimit=rural && !circuit?.visible && inVillage(car.x/10,car.y/10)?112:Infinity;
+    const areaLimit=rural && !stageActive && !circuit?.visible && inVillage(car.x/10,car.y/10)?112:Infinity;
     step(car,controls,dt,support.depth,support.grip*(car.weatherGrip??1),support.firmness,areaLimit);
     // Gravity along the contact plane slows the climb and accelerates the descent.
     const along=-98.1*Math.sin(support.pitch)*support.grip*dt;
@@ -706,7 +709,8 @@ if(crashReason && accident.hidden)audio?.event('crash',.85);
 accident.hidden=!crashReason;
 document.querySelector('#incident').textContent=crashReason;
 let routeLabel='Free roam';
-if(circuit?.visible){
+if(stageActive)routeLabel=stage.update(x,z,started&&!paused?dt:0);
+else if(circuit?.visible){
   const {angle,offset}=circuitPosition(x,z);
   const delta=Math.atan2(Math.sin(angle-lastAngle),Math.cos(angle-lastAngle));
   if(started && !paused){
@@ -751,7 +755,7 @@ if(rural){
       speed:speedAtBody,width,front,rear,mass,onContact:animalContact}
     : null;
   const driver={width,front,rear,heading:car.a,y:suv.group.position.y+.15,speed:speed*.1,grounded:started && !paused && !airborne};
-  if(!circuit?.visible && trails.update(x,z,time,vehicle,weather.wind,weather.trafficLights,weather,driver)){
+  if(!stageActive && !circuit?.visible && trails.update(x,z,time,vehicle,weather.wind,weather.trafficLights,weather,driver)){
     car.vx=car.vy=speed=0;
     audio?.updateSiren(Infinity);
     setPause(true,true);
@@ -828,7 +832,7 @@ document.querySelector('#recover').onclick=()=>{
   crashReason='';wreckDamage=0;car.vx=car.vy=speed=depth=0;airborne=false;previousFloor=null;
   previous=null;strandedSeconds=0;clearKeys();updateJump(1/120);
 };
-document.querySelector('#reset').onclick=()=>{lap=1;lapArc=lastAngle=0;trails.stopPursuit();wildlifeNoticeUntil=0;jumpFocus.set(0,0,0);chips.length=chipMesh.count=0;lastContact=new WeakMap();suv.repair();car.steeringPull=car.coolingDamage=0;scenery.reset();suv.clean();smoke.clear();wreckDamage=0;crashReason='';airborne=false;previousFloor=null;jumpVelocity=0;strandedSeconds=recoveredUntil=0;props.reset();Object.assign(car,{x:0,y:0,a:circuit?.visible?0:rural?-Math.atan((trailCenter(.1)-trailCenter(-.1))/.2):.42,vx:0,vy:0});camX=camZ=speed=depth=0;clearKeys();previous=null;particles.length=0;waterWakes.clear();pGeo.setDrawRange(0,0);wetWheels.fill(false);wakeDelay.fill(0);previousFall=0;trackCount=trackIndex=trackMesh.count=0;exposedTracks.clear();for(let i=0;i<maxParticles;i++)pAlpha[i]=0;pGeo.attributes.alpha.needsUpdate=true;setPause(false)};
+document.querySelector('#reset').onclick=()=>{lap=1;lapArc=lastAngle=0;trails.stopPursuit();wildlifeNoticeUntil=0;jumpFocus.set(0,0,0);chips.length=chipMesh.count=0;lastContact=new WeakMap();suv.repair();car.steeringPull=car.coolingDamage=0;scenery.reset();suv.clean();smoke.clear();wreckDamage=0;crashReason='';airborne=false;previousFloor=null;jumpVelocity=0;strandedSeconds=recoveredUntil=0;props.reset();Object.assign(car,{x:0,y:0,a:circuit?.visible?0:rural?-Math.atan((trailCenter(.1)-trailCenter(-.1))/.2):.42,vx:0,vy:0});camX=camZ=speed=depth=0;if(stageActive){stage.reset();Object.assign(car,stage.spawn());}clearKeys();previous=null;particles.length=0;waterWakes.clear();pGeo.setDrawRange(0,0);wetWheels.fill(false);wakeDelay.fill(0);previousFall=0;trackCount=trackIndex=trackMesh.count=0;exposedTracks.clear();for(let i=0;i<maxParticles;i++)pAlpha[i]=0;pGeo.attributes.alpha.needsUpdate=true;setPause(false)};
 document.querySelector('#sound').onclick=async()=>{
   audio??=createBeachAudio();await audio.ctx.resume();sound=!sound;audio.setEnabled(sound&&!paused);
   document.querySelector('#sound').textContent=sound?'Sound on':'Sound off';
@@ -848,11 +852,14 @@ function changeLocation(){
   setRegion(key);rural=key!=='coast';beach.visible=!rural;
   if(key==='circuit' && !circuit){circuit=createDirtCircuit();scene.add(circuit);}
   if(circuit)circuit.visible=key==='circuit';
-  trails.select(rural && key!=='circuit');
+  stageActive=key==='stage';
+  if(stageActive && !stage){stage=createRallyStage();scene.add(stage.group);}
+  if(stage)stage.group.visible=stageActive;
+  trails.select(rural && !stageActive && key!=='circuit');
   document.querySelector('#dunes').hidden=rural;
   driveLocation.value=key;
   document.querySelector('#reset').click();
   try{localStorage.setItem('shoreline.location',key);}catch{}
 }
 locationPicker.onchange=changeLocation;
-try{const saved=localStorage.getItem('shoreline.location');if(['country','ridge','circuit'].includes(saved)){locationPicker.value=saved;changeLocation();}}catch{}
+try{const saved=localStorage.getItem('shoreline.location');if(['country','ridge','circuit','stage'].includes(saved)){locationPicker.value=saved;changeLocation();}}catch{}

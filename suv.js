@@ -7,13 +7,14 @@ const finish = [
   0xbfc4c5,0xe1ece9,0x434342,0x363b3c,0x292c2d,0x3e4444,0x9bb6ba,0xfaaa2d,
   0x383c3d,0xac1b18,0x9ba0a1,0x242525,0xe9e9e3,0x263c43,0xfffcf3
 ];
-const assets={hilux83:'hilux83-mesh.gz',fj:'fj-mesh.gz',pickup:'pickup-mesh.gz',cabrio:'cabrio-mesh.gz'};
+const assets={stagecar:'stage-mesh.gz',hilux83:'hilux83-mesh.gz',fj:'fj-mesh.gz',pickup:'pickup-mesh.gz',cabrio:'cabrio-mesh.gz'};
 export function createSUV(model='fj') {
   const rally=model==='rally';
   if(rally)model='pickup';
   const group=new T.Group(), wheels=[];
   const scale=.013, centerZ=-16.75;
   const [halfTrack,hubHeight,halfWheelbase] = {
+    stagecar:[1.03,.416,1.729],
     fj:[72*scale,38.7*scale,138.62*scale],
     hilux83:[1.20,.494,1.93435],
     pickup:[1.0734,.5106,2.0078],
@@ -21,11 +22,11 @@ export function createSUV(model='fj') {
   }[model];
   for(const axle of [-halfWheelbase,halfWheelbase])for(const x of [-halfTrack,halfTrack]){
     const pivot=new T.Group(),wheel=new T.Group();
-    pivot.position.set(x,hubHeight,axle);
+    pivot.position.set(x,hubHeight,axle+(model==="stagecar"?-.052:0));
     pivot.add(wheel);group.add(pivot);wheels.push({pivot,wheel,front:axle<0});
   }
   const materials=finish.map((color,id)=>new T.MeshStandardMaterial({
-    color:id===6 && rally?0xe52e1b:id===6 && model==='pickup'?0xbc6940:id===6 && model==='cabrio'?0x248a99:color,metalness:[8,14,18].includes(id)?.78:id===6?.23:.06,
+    color:id===6 && model==="stagecar"?0xece6db:id===6 && rally?0xe52e1b:id===6 && model==='pickup'?0xbc6940:id===6 && model==='cabrio'?0x248a99:color,metalness:[8,14,18].includes(id)?.78:id===6?.23:.06,
     roughness:[6,7,8,9,14,15,17,21,22].includes(id)?.21:.65,
     transparent:id===9||id===21,opacity:id===9?.25:id===21?.8:1,depthWrite:id!==9
   }));
@@ -259,6 +260,21 @@ export function createSUV(model='fj') {
         mat.side=T.DoubleSide;mat.alphaTest=.25;mat.needsUpdate=true;
       }
     }
+    if(model==='stagecar'){
+      const red=new T.MeshStandardMaterial({color:0xb92d25,roughness:.42});
+      const box=(w,h,d,x,y,z,mat)=>{const mesh=new T.Mesh(new T.BoxGeometry(w,h,d),mat);mesh.position.set(x,y,z);group.add(mesh);};
+      box(2.15,.09,.35,0,1.48,2.19,red);
+      for(const side of [-1,1])box(.09,.30,.19,side*.73,1.32,2.19,materials[3]);
+      for(const x of [-.54,-.18,.18,.54]){
+        const lamp=new T.Mesh(new T.CylinderGeometry(.16,.17,.13,12),materials[22]);
+        lamp.rotation.x=Math.PI/2;lamp.position.set(x,.72,-2.85);group.add(lamp);
+      }
+      const canvas=document.createElement('canvas');canvas.width=256;canvas.height=192;
+      const ctx=canvas.getContext('2d');ctx.fillStyle='#b32a22';ctx.fillRect(0,0,256,192);ctx.fillStyle='white';ctx.font='bold italic 155px Arial';ctx.textAlign='center';ctx.fillText('13',126,151);
+      const map=new T.CanvasTexture(canvas);map.colorSpace=T.SRGBColorSpace;
+      const plate=new T.Mesh(new T.PlaneGeometry(.96,.72),new T.MeshStandardMaterial({map}));
+      plate.rotation.x=-Math.PI/2;plate.position.set(0,1.88,0);group.add(plate);
+    }
     if(rally){
       // A bed-mounted spare, race number and gravel flaps distinguish the rally build.
       const spare=wheels[0].wheel.clone();spare.rotation.z=Math.PI/2;spare.position.set(0,1.26,2.02);group.add(spare);
@@ -279,6 +295,6 @@ export function createSUV(model='fj') {
     pipe.castShadow=true;group.add(pipe);
     const intake=new T.Mesh(new T.BoxGeometry(.21,.14,.27),trim);intake.position.set(1.01,2.4,-.9);group.add(intake);
   }
-  const bodyHalfLength={hilux83:3.78,fj:3.05,pickup:3.52,cabrio:2.64}[model];
+  const bodyHalfLength={stagecar:3.01,hilux83:3.78,fj:3.05,pickup:3.52,cabrio:2.64}[model];
   return {group,wheels,headlightBroken:side=>fractures[side]>0,bodyHalfLength,hubHeight,halfTrack,halfWheelbase,soil,dent,repair,updateDents,clean(){dust.fill(0);mud.fill(0);},ready:load()};
 }
