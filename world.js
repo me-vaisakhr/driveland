@@ -816,7 +816,7 @@ export function createTrails(scene,makeVillages){
       body.vx-=1.15*vn*nx;body.vz-=1.15*vn*nz;hit(o.x+nx*o.r,o.z+nz*o.r,nx,nz,-vn*.1,o,false);
     }
   }
-  return {select,update,collide,pursuitDistance:(x,z)=>villages?.pursuitDistance(x,z)??Infinity,stopPursuit:()=>villages?.stopPursuit(),visitTrafficWheels:(x,z,visit)=>villages?.visitTrafficWheels(x,z,visit),isPaved:(x,z)=>villages?.isPaved(x,z)??false};
+  return {forest:{trees,wood,stone,rockMat,wetGround,verge:addVerge},select,update,collide,pursuitDistance:(x,z)=>villages?.pursuitDistance(x,z)??Infinity,stopPursuit:()=>villages?.stopPursuit(),visitTrafficWheels:(x,z,visit)=>villages?.visitTrafficWheels(x,z,visit),isPaved:(x,z)=>villages?.isPaved(x,z)??false};
 }
 // Tufts follow the outside of the tire lanes and break up the verge silhouette.
 function createTrailVerge(){
@@ -834,7 +834,7 @@ function createTrailVerge(){
   geometry.computeVertexNormals();
   const material=new T.MeshLambertMaterial({vertexColors:true,side:T.DoubleSide});
   const pose=new T.Object3D();
-  return function(group,ox,oz,size){
+  function add(group,ox,oz,size){
     const grass=new T.InstancedMesh(geometry,material,180);let n=0;
     for(let i=0;i<180;i++){
       const salt=oz*17.31+i*3.14,z=oz+(random(salt)-.5)*size;
@@ -845,7 +845,8 @@ function createTrailVerge(){
       pose.scale.setScalar(.8+1.15*random(salt+8));pose.updateMatrix();grass.setMatrixAt(n++,pose.matrix);
     }
     if(n){grass.count=n;grass.receiveShadow=true;group.add(grass);}else grass.dispose();
-  };
+  }
+  return Object.assign(add,{geometry,material});
 }
 
 function createRuralLife(){

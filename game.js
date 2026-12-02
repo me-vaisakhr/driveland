@@ -212,6 +212,11 @@ function landWheel(dt,tire,nx,nz,vx,vz,v,drifting){
     spawn(tx,ty+.06,tz,tire.paved,vx,vz);
     const grain=particles[particles.length-1];
     grain.damp=damp && !tire.paved;
+    if(stageActive && !grain.damp && !tire.paved && wetness<.18){
+      const plume=Math.min(1,v/15)*(1-wetness/.18);
+      grain.life+=plume*(drifting?1.45:.8);grain.size*=1+plume;
+      grain.vy+=plume*.45;
+    }
     if(damp){grain.size=.08+Math.random()*.1;grain.life=.45;grain.vy=.35+Math.random()*.8;}
     if(drifting){
       grain.vx+=nx*(1+Math.random()*2)-vx*.12;
@@ -709,7 +714,7 @@ if(crashReason && accident.hidden)audio?.event('crash',.85);
 accident.hidden=!crashReason;
 document.querySelector('#incident').textContent=crashReason;
 let routeLabel='Free roam';
-if(stageActive)routeLabel=stage.update(x,z,started&&!paused?dt:0);
+if(stageActive)routeLabel=stage.update(x,z,started&&!paused?dt:0,(car.vx*Math.sin(car.a)-car.vy*Math.cos(car.a))*.1,sound&&!crashReason?audio?.announce:null);
 else if(circuit?.visible){
   const {angle,offset}=circuitPosition(x,z);
   const delta=Math.atan2(Math.sin(angle-lastAngle),Math.cos(angle-lastAngle));
@@ -832,9 +837,9 @@ document.querySelector('#recover').onclick=()=>{
   crashReason='';wreckDamage=0;car.vx=car.vy=speed=depth=0;airborne=false;previousFloor=null;
   previous=null;strandedSeconds=0;clearKeys();updateJump(1/120);
 };
-document.querySelector('#reset').onclick=()=>{lap=1;lapArc=lastAngle=0;trails.stopPursuit();wildlifeNoticeUntil=0;jumpFocus.set(0,0,0);chips.length=chipMesh.count=0;lastContact=new WeakMap();suv.repair();car.steeringPull=car.coolingDamage=0;scenery.reset();suv.clean();smoke.clear();wreckDamage=0;crashReason='';airborne=false;previousFloor=null;jumpVelocity=0;strandedSeconds=recoveredUntil=0;props.reset();Object.assign(car,{x:0,y:0,a:circuit?.visible?0:rural?-Math.atan((trailCenter(.1)-trailCenter(-.1))/.2):.42,vx:0,vy:0});camX=camZ=speed=depth=0;if(stageActive){stage.reset();Object.assign(car,stage.spawn());}clearKeys();previous=null;particles.length=0;waterWakes.clear();pGeo.setDrawRange(0,0);wetWheels.fill(false);wakeDelay.fill(0);previousFall=0;trackCount=trackIndex=trackMesh.count=0;exposedTracks.clear();for(let i=0;i<maxParticles;i++)pAlpha[i]=0;pGeo.attributes.alpha.needsUpdate=true;setPause(false)};
+document.querySelector('#reset').onclick=()=>{lap=1;lapArc=lastAngle=0;trails.stopPursuit();wildlifeNoticeUntil=0;jumpFocus.set(0,0,0);chips.length=chipMesh.count=0;lastContact=new WeakMap();suv.repair();car.steeringPull=car.coolingDamage=0;scenery.reset();suv.clean();smoke.clear();wreckDamage=0;crashReason='';airborne=false;previousFloor=null;jumpVelocity=0;strandedSeconds=recoveredUntil=0;props.reset();Object.assign(car,{x:0,y:0,a:circuit?.visible?0:rural?-Math.atan((trailCenter(.1)-trailCenter(-.1))/.2):.42,vx:0,vy:0});camX=camZ=speed=depth=0;if(stageActive){audio?.stopCall();stage.reset();Object.assign(car,stage.spawn());}clearKeys();previous=null;particles.length=0;waterWakes.clear();pGeo.setDrawRange(0,0);wetWheels.fill(false);wakeDelay.fill(0);previousFall=0;trackCount=trackIndex=trackMesh.count=0;exposedTracks.clear();for(let i=0;i<maxParticles;i++)pAlpha[i]=0;pGeo.attributes.alpha.needsUpdate=true;setPause(false)};
 document.querySelector('#sound').onclick=async()=>{
-  audio??=createBeachAudio();await audio.ctx.resume();sound=!sound;audio.setEnabled(sound&&!paused);
+  audio??=createBeachAudio();await audio.ctx.resume();sound=!sound;audio.setEnabled(sound&&!paused);if(stageActive && sound)audio.prepareCalls();
   document.querySelector('#sound').textContent=sound?'Sound on':'Sound off';
   document.querySelector('#sound').setAttribute('aria-pressed',String(sound));
 };
@@ -852,8 +857,10 @@ function changeLocation(){
   setRegion(key);rural=key!=='coast';beach.visible=!rural;
   if(key==='circuit' && !circuit){circuit=createDirtCircuit();scene.add(circuit);}
   if(circuit)circuit.visible=key==='circuit';
+  audio?.stopCall();
   stageActive=key==='stage';
-  if(stageActive && !stage){stage=createRallyStage();scene.add(stage.group);}
+  if(stageActive && !stage){stage=createRallyStage(trails.forest);scene.add(stage.group);}
+  if(stageActive && sound)audio?.prepareCalls();
   if(stage)stage.group.visible=stageActive;
   trails.select(rural && !stageActive && key!=='circuit');
   document.querySelector('#dunes').hidden=rural;

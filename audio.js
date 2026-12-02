@@ -186,7 +186,29 @@ export function createBeachAudio(){
       }
     }else if(time>=nextCall && daylight>.25 && rain<.55){event('gull',.8,birdDistance);nextCall=time+3+Math.random()*4;}
   }
-  return {ctx,event,update,updateWeather,updateSiren,setEnabled(value){
+  let calls=null,loadingCalls=false,spoken=null,retryCallsAt=0;
+  const voiceBus=gain(master,1.05);
+  function prepareCalls(){
+    if(calls || loadingCalls || ctx.currentTime<retryCallsAt)return;
+    loadingCalls=true;
+    fetch('rally-calls.wav').then(r=>{
+      if(!r.ok)throw Error('Co-driver recording unavailable');
+      return r.arrayBuffer();
+    }).then(data=>ctx.decodeAudioData(data)).then(buffer=>{calls=buffer;})
+      .catch(()=>{retryCallsAt=ctx.currentTime+5;}).finally(()=>{loadingCalls=false;});
+  }
+  function stopCall(){
+    if(spoken){spoken.stop();spoken=null;}
+  }
+  function announce(index){
+    if(!calls){prepareCalls();return false;}
+    if(!enabled || spoken)return false;
+    const voice=source(calls,voiceBus,false);
+    spoken=voice;voice.onended=()=>{voice.disconnect();if(spoken===voice)spoken=null;};
+    voice.start(0,index*2,1.65);return true;
+  }
+  return {ctx,event,prepareCalls,announce,stopCall,update,updateWeather,updateSiren,setEnabled(value){
+    if(!value)stopCall();
     enabled=value;master.gain.setTargetAtTime(value?.65:0,ctx.currentTime,.035);
   }};
 }

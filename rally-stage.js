@@ -15,7 +15,7 @@ export function stageHeight(x,z){
   return u>v?h*(1-u)+rawHeight(a+grid,b)*(u-v)+f*v:h*(1-v)+rawHeight(a,b+grid)*(v-u)+f*u;
 }
 const tangent=i=>path[Math.min(path.length-1,i+1)].clone().sub(path[Math.max(0,i-1)]).normalize();
-export function createRallyStage(){
+export function createRallyStage(forest){
   const group=new T.Group(),cells=new Map(),key=(x,z)=>Math.floor(x/45)+','+Math.floor(z/45);
   const turns=[];
   for(let i=0;i<path.length;i++){
@@ -34,10 +34,20 @@ export function createRallyStage(){
     }
     return {index,d:Math.sqrt(d)};
   }
-  function surface(positions,uv,index,texture,tint){
+  function surface(positions,uv,index,texture,tint,shades){
     const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(positions,3));g.setAttribute('uv',new T.Float32BufferAttribute(uv,2));g.setIndex(index);g.computeVertexNormals();
     const map=new T.TextureLoader().load(texture);map.wrapS=map.wrapT=T.RepeatWrapping;map.colorSpace=T.SRGBColorSpace;
-    const mesh=new T.Mesh(g,new T.MeshStandardMaterial({map,color:tint,roughness:1,side:T.DoubleSide}));mesh.receiveShadow=true;group.add(mesh);
+    if(shades)g.setAttribute('color',new T.Float32BufferAttribute(shades,4));
+    const mesh=new T.Mesh(g,new T.MeshStandardMaterial({map,color:tint,roughness:1,side:T.DoubleSide,vertexColors:!!shades,transparent:!!shades,depthWrite:!shades}));if(forest)mesh.material.onBeforeCompile=shader=>{
+      forest.wetGround(shader);
+      if(shades)shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>',`
+        #include <map_fragment>
+        float gravelLight=dot(diffuseColor.rgb,vec3(.299,.587,.114));
+        diffuseColor.rgb=mix(diffuseColor.rgb,vec3(1.12,1.04,.96)*gravelLight,.87)*1.42;
+      `);
+    };
+    mesh.material.customProgramCacheKey=()=>shades?'rally-gravel':'rally-meadow';
+    mesh.receiveShadow=true;group.add(mesh);
   }
   const ground=[],gu=[],gi=[],bounds=new T.Box3().setFromPoints(path);
   const lo=Math.floor(bounds.min.x/grid)-12,hi=Math.ceil(bounds.max.x/grid)+12,cols=hi-lo+1;
@@ -46,30 +56,53 @@ export function createRallyStage(){
     if(row && i>lo)gi.push(k-cols-1,k,k-cols,k-cols-1,k-1,k);
   }
   surface(ground,gu,gi,'trail_pasture.jpg',0x94a176);
-  const road=[],ru=[],ri=[];
-  const pose=new T.Object3D(),trees=new T.InstancedMesh(new T.ConeGeometry(1,1,9),new T.MeshStandardMaterial({color:0x476044}),Math.ceil(path.length/3)*6);
-  const trunks=new T.InstancedMesh(new T.CylinderGeometry(.18,.29,2.6,7),new T.MeshStandardMaterial({color:0x574533}),Math.ceil(path.length/3)*2);
-  const obstacles=new Map();let count=0,trunkCount=0;
+  const road=[],ru=[],ri=[],shades=[],obstacles=new Map(),pose=new T.Object3D(),batches=new Map();
+  const random=n=>{const t=Math.sin(n*78.233+12.9898)*43758.5453;return t-Math.floor(t);};
+  const types=forest && {
+    pine:[[forest.trees.ridge.bark,forest.wood],[forest.trees.ridge.leaves,forest.trees.ridge.foliage]],
+    birch:[[forest.trees.country.bark,forest.wood],[forest.trees.country.leaves,forest.trees.country.foliage]],
+    grass:[[forest.verge.geometry,forest.verge.material]],stone:[[forest.stone,forest.rockMat]]
+  };
+  function plant(type,x,z,w,h,angle){
+    if(!types)return;
+    const id=type+Math.floor(x/90)+','+Math.floor(z/90);
+    if(!batches.has(id))batches.set(id,{type,poses:[]});
+    pose.position.set(x,stageHeight(x,z),z);pose.rotation.y=angle;pose.scale.set(w,h,w);pose.updateMatrix();batches.get(id).poses.push(pose.matrix.clone());
+  }
+  const lanes=[-1,-.87,-.56,-.29,0,.29,.56,.87,1],tone=[.64,.80,.85,1,.91,1,.85,.80,.64];
   for(let i=0;i<path.length;i++){
     const p=path[i],dir=tangent(i);
-    for(const side of [-1,0,1]){
-      const x=p.x-dir.z*side*4.6,z=p.z+dir.x*side*4.6;
-      road.push(x,stageHeight(x,z)+.075,z);ru.push(side*.7,i*spacing/7);
-      const k=road.length/3-1;if(i && side!==-1)ri.push(k-4,k-1,k,k-4,k,k-3);
+    const width=4.55+.35*Math.sin(i*.041)+.22*Math.sin(i*.113);
+    for(let j=0;j<lanes.length;j++){
+      const side=lanes[j],edge=side*(width+(Math.abs(side)>.85?.36*random(i+j):0));
+      const x=p.x-dir.z*edge,z=p.z+dir.x*edge;
+      road.push(x,stageHeight(x,z)+.09,z);ru.push(edge/4.3,i*spacing/4.3);
+      const shade=tone[j]*(.95+.05*random(i+j));
+      shades.push(shade,shade*.95,shade*.88,Math.abs(side)===1?0:1);
+      const k=road.length/3-1,n=lanes.length;if(i && j)ri.push(k-n-1,k-1,k,k-n-1,k,k-n);
     }
-    if(i%3===0)for(const side of [-1,1]){
-      const seed=Math.abs(Math.sin(i*43+side*25)),distance=11+37*seed;
-      const x=p.x-dir.z*side*distance,z=p.z+dir.x*side*distance;
-      if(nearest(x,z).d<8)continue;
-      const cell=key(x,z),tree={x,z,r:.29,top:stageHeight(x,z)+5,kind:'tree'};
+    for(const side of [-1,1]){
+      const salt=i*33+side*973,patch=Math.sin(i*.023+side);
+      for(let j=0;j<5;j++){
+        const dist=width+.2+random(salt+j)*3.8,along=3*(random(salt+j+16)-.5);
+        const x=p.x-dir.z*side*dist+dir.x*along,z=p.z+dir.x*side*dist+dir.z*along;
+        const stone=j===0 && random(salt+20)>.58;
+        plant(stone?'stone':'grass',x,z,stone?.12+.37*random(salt):1.4,stone?.14:.7+random(salt+j+9),salt+j);
+      }
+      if(random(salt+1)>(patch>.7?.23:.81))continue;
+      const dist=7+random(salt+2)**1.4*34,x=p.x-dir.z*side*dist,z=p.z+dir.x*side*dist;
+      if(nearest(x,z).d<6.4)continue;
+      const scale=.85+.72*random(salt+5);
+      plant(random(salt+4)<.48+patch*.25?'pine':'birch',x,z,scale,scale*1.17,salt);
+      const cell=key(x,z),tree={x,z,r:.29*scale,top:stageHeight(x,z)+6*scale,kind:'tree'};
       if(!obstacles.has(cell))obstacles.set(cell,[]);obstacles.get(cell).push(tree);
-      pose.position.set(x,stageHeight(x,z)+1.3,z);pose.scale.setScalar(1);pose.updateMatrix();trunks.setMatrixAt(trunkCount++,pose.matrix);
-      for(let layer=0;layer<3;layer++){const h=5+seed*4;
-        pose.position.set(x,stageHeight(x,z)+h*(.33+layer*.22),z);pose.scale.setScalar(1);
-        pose.scale.set(h*(.32-layer*.066),h*.68,h*(.32-layer*.066));pose.rotation.y=i;pose.updateMatrix();trees.setMatrixAt(count++,pose.matrix);}
     }
   }
-  trunks.count=trunkCount;group.add(trunks);trees.count=count;trees.castShadow=true;group.add(trees);surface(road,ru,ri,'trail_gravel.jpg',0xd8b996);
+  for(const {type,poses} of batches.values())for(const [geometry,material] of types[type]){
+    const mesh=new T.InstancedMesh(geometry,material,poses.length);poses.forEach((m,i)=>mesh.setMatrixAt(i,m));
+    mesh.castShadow=type==='pine'||type==='birch';mesh.receiveShadow=true;group.add(mesh);
+  }
+  surface(road,ru,ri,'trail_gravel.jpg',0xf1d6b3,shades);
   for(const i of [0,path.length-1]){
     const p=path[i],dir=tangent(i),bar=new T.Mesh(new T.BoxGeometry(11,.74,.38),new T.MeshStandardMaterial({color:i?0xd95932:0xf0cc61}));
     bar.rotation.y=Math.atan2(dir.x,dir.z);bar.position.set(p.x,stageHeight(p.x,p.z)+4.9,p.z);group.add(bar);
@@ -78,14 +111,14 @@ export function createRallyStage(){
       leg.position.set(p.x-dir.z*5.3*side,bar.position.y-2.5,p.z+dir.x*5.3*side);group.add(leg);
     }
   }
-  let next,elapsed,running,finished;
-  function reset(){next=10;elapsed=0;running=false;finished=false;}
+  let next,elapsed,running,finished,lastCalled;
+  function reset(){lastCalled=-1;next=10;elapsed=0;running=false;finished=false;}
   reset();
   function spawn(recover=false){
     const i=recover?Math.max(0,next-10):0,p=path[Math.min(i,path.length-1)],dir=tangent(Math.min(i,path.length-1));
     return {x:p.x*10,y:p.z*10,a:Math.atan2(dir.x,-dir.z)};
   }
-  function update(x,z,dt){
+  function update(x,z,dt,speed=0,announce=null){
     const {index,d}=nearest(x,z);
     if(dt>0 && !finished){
       if(index>=1 && index<=4 && d<6)running=true;
@@ -100,7 +133,13 @@ export function createRallyStage(){
     if(!running)return 'SS13 Ouninpohja · Drive to start';
     if(index<0 || d>8 || index>next+6)return clock+' · Rejoin the stage';
     const note=turns.find(t=>t.i>=index && t.i<index+37);
-    const call=note?(note.bend>0?'Right ':'Left ')+(Math.abs(note.bend)>1?'tight':'bend')+' in '+Math.round((note.i-index)*spacing/5)*5+' m':'Straight';
+    const grade=n=>Math.abs(n.bend)>1.9?3:Math.abs(n.bend)>1.05?2:Math.abs(n.bend)>.55?1:0;
+    const lead=Math.max(25,Math.min(110,speed*4.2+10));
+    if(announce && dt>0 && speed>1){
+      const upcoming=turns.find(n=>n.i>lastCalled && n.i>index && (n.i-index)*spacing<=lead);
+      if(upcoming && announce(grade(upcoming)*2+Number(upcoming.bend>0)))lastCalled=upcoming.i;
+    }
+    const call=note?['Fast','Medium','Tight','Hairpin'][grade(note)]+(note.bend>0?' right':' left')+' in '+Math.round((note.i-index)*spacing/5)*5+' m':'Straight';
     return clock+' · '+call+' · '+((length-index*spacing)/1000).toFixed(1)+' km to finish';
   }
   function collide(body,radius,hit){
