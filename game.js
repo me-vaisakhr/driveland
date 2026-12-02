@@ -29,7 +29,7 @@ const locationPicker=document.querySelector('#destination');
 let stage=null,stageActive=false;
 let rural=false,circuit=null,lap=1,lapArc=0,lastAngle=0;
 const fleet={
-  stagecar:{footprint:[1.27,3.0,3.0,1370],label:"Corolla Stage Rally",description:"Gravel rally sedan · quick turn-in and strong acceleration",power:1.32,turn:1.18,grip:1.22,limit:240,intake:.75},
+  stagecar:{footprint:[1.27,3.0,3.0,1370],label:"Corolla Stage Rally",description:"Gravel rally sedan · quick turn-in and strong acceleration",power:1.66,turn:1.12,grip:1.10,limit:350,brakes:235,driftGrip:.70,intake:.75},
   rally:{footprint:[1.26,3.28,3.63,1910],label:"Hilux Rally Raid",description:"Dirt racer · quick acceleration and loose-surface grip",power:1.20,turn:1.07,grip:1.25,limit:213,intake:1.28},
   hilux83:{footprint:[1.37,2.91,3.78,1560],label:'1983 Toyota Hilux',description:'Classic pickup · gentle acceleration',power:.84,turn:1.02,grip:1.08,limit:174,intake:1.05},
   fj:{footprint:[1.24,2.84,3.28,1970],label:'Toyota FJ Cruiser',description:'Deep wading · balanced handling',power:1,turn:1,grip:1,limit:200,intake:2.4},
@@ -432,9 +432,10 @@ function wheelSupport(t){
     const depth=Math.max(0,surface-floor)*edge;
     // The full swash band stays damp when a wave pulls back.
     const moisture=rural?Math.min(1,.18+depth*3):Math.min(1,Math.max(0,(x-coast(z)+10)/4.4));
-    const dryGrip=stageActive?(stage.nearest(x,z).d<4.7?.97:.61):circuit?.visible?(Math.abs(circuitPosition(x,z).offset)<6?.97:.66):rural?(Math.abs(x-trailCenter(z))<3.4?.95:.76):1;
+    const contact=stageActive?stage.roadContact(x,z):null;
+    const dryGrip=stageActive?contact.grip:circuit?.visible?(Math.abs(circuitPosition(x,z).offset)<6?.97:.66):rural?(Math.abs(x-trailCenter(z))<3.4?.95:.76):1;
     const grip=dryGrip*(1-.24*Math.min(1,depth/.18))/(1+.38*depth*depth);
-    tires.push({x,z,floor,depth,moisture,grip});
+    tires.push({x,z,floor,depth,moisture:contact?.moisture??moisture,grip});
     heights.push(floor);depths.push(depth);
   }
   const mean=values=>values.reduce((a,b)=>a+b,0)/4;
@@ -699,7 +700,7 @@ if (!paused) {
     wheel.rotation.x -= rollingSpeed * .1 * dt / suv.hubHeight;
   }
 }
-const ease=1-Math.exp(-dt*3);camX+=(x+car.vx*.009-camX)*ease;camZ+=(z+car.vy*.009-camZ)*ease;const base=rural?terrainHeight(camX,camZ):Math.max(0,terrainHeight(camX,camZ)-4);
+const ease=1-Math.exp(-dt*3);const lead=stageActive?.048:.009;camX+=(x+car.vx*lead-camX)*ease;camZ+=(z+car.vy*lead-camZ)*ease;const base=rural?terrainHeight(camX,camZ):Math.max(0,terrainHeight(camX,camZ)-4);
 // Extra orthographic camera clearance keeps nearby ridges inside the near plane.
 if(rural)camera.position.set(camX-67,92+base,camZ+93);
 else camera.position.set(camX-32,46+base,camZ+44);

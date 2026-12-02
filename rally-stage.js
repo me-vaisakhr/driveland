@@ -9,12 +9,40 @@ const path=curve.getSpacedPoints(Math.ceil(curve.getLength()/3));
 const length=curve.getLength(),spacing=length/(path.length-1);
 function rawHeight(x,z){return 3.7*Math.sin(z/61)+2.8*Math.sin(x/53+z/91)+.85*Math.sin(z/18+x/27);}
 const grid=12;
-export function stageHeight(x,z){
+function baseHeight(x,z){
   const a=Math.floor(x/grid)*grid,b=Math.floor(z/grid)*grid,u=(x-a)/grid,v=(z-b)/grid;
   const h=rawHeight(a,b),f=rawHeight(a+grid,b+grid);
   return u>v?h*(1-u)+rawHeight(a+grid,b)*(u-v)+f*v:h*(1-v)+rawHeight(a,b+grid)*(v-u)+f*u;
 }
 const tangent=i=>path[Math.min(path.length-1,i+1)].clone().sub(path[Math.max(0,i-1)]).normalize();
+// Compact support keeps each crest or hollow local to its part of the route.
+const relief=new Map(),landmarks=[];
+function reliefKey(x,z){return Math.floor(x/64)+','+Math.floor(z/64);}
+for(let distance=58,n=0;distance<length-50;distance+=111+(n*73)%139,n++){
+  const index=Math.round(distance/spacing),p=path[index],dir=tangent(index);
+  const bump={p,dir,half:n%4===2?23:15+(n%3)*2,height:[1.75,-1.30,2.85,-1.65][n%4],index};
+  landmarks.push(bump);
+  for(let x=Math.floor((p.x-40)/64);x<=Math.floor((p.x+40)/64);x++)
+    for(let z=Math.floor((p.z-40)/64);z<=Math.floor((p.z+40)/64);z++){
+      const key=x+','+z;if(!relief.has(key))relief.set(key,[]);relief.get(key).push(bump);
+    }
+}
+export function stageHeight(x,z){
+  let y=baseHeight(x,z);
+  for(const {p,dir,half,height} of relief.get(reliefKey(x,z))||[]){
+    const dx=x-p.x,dz=z-p.z,u=(dx*dir.x+dz*dir.z)/half,v=(dz*dir.x-dx*dir.z)/15;
+    if(Math.abs(u)<1 && Math.abs(v)<1)y+=height*(1+Math.cos(Math.PI*u))*.5*(1-v*v)**2;
+  }
+  return y;
+}
+const surfaces=[
+  {name:'Packed gravel',grip:1,moisture:.10,tint:[1,.98,.92]},
+  {name:'Loose shale',grip:.79,moisture:.06,tint:[.70,.77,.87]},
+  {name:'Red clay',grip:.91,moisture:.26,tint:[1.06,.62,.39]},
+  {name:'Forest mud',grip:.68,moisture:.88,tint:[.45,.37,.26]}
+];
+const sectors=[0,195,447,760,1090,1450,1860,2280,2590,2980,3400,3820,4290,4780,5280];
+function surfaceAt(i){const sector=sectors.findIndex(end=>end>i*spacing);return surfaces[(sector<0?sectors.length-1:Math.max(0,sector-1))%4];}
 export function createRallyStage(forest){
   const group=new T.Group(),cells=new Map(),key=(x,z)=>Math.floor(x/45)+','+Math.floor(z/45);
   const turns=[];
@@ -51,9 +79,20 @@ export function createRallyStage(forest){
   }
   const ground=[],gu=[],gi=[],bounds=new T.Box3().setFromPoints(path);
   const lo=Math.floor(bounds.min.x/grid)-12,hi=Math.ceil(bounds.max.x/grid)+12,cols=hi-lo+1;
+  const gridIndices=[];
   for(let j=Math.floor(bounds.min.z/grid)-12,row=0;j<=Math.ceil(bounds.max.z/grid)+12;j++,row++)for(let i=lo;i<=hi;i++){
-    const x=i*grid,z=j*grid,k=ground.length/3;ground.push(x,stageHeight(x,z),z);gu.push(x/9,z/9);
-    if(row && i>lo)gi.push(k-cols-1,k,k-cols,k-cols-1,k-1,k);
+    const x=i*grid,z=j*grid,k=ground.length/3;ground.push(x,stageHeight(x,z),z);gu.push(x/9,z/9);gridIndices.push(k);
+    if(row && i>lo){
+      if(relief.get(reliefKey(x-grid/2,z-grid/2))?.some(f=>Math.hypot(x-grid/2-f.p.x,z-grid/2-f.p.z)<37)){
+        // Subdivide feature cells so the meadow also follows the wheel surface.
+        const start=ground.length/3;
+        for(let rz=0;rz<=4;rz++)for(let rx=0;rx<=4;rx++){
+          const xx=x-grid+rx*grid/4,zz=z-grid+rz*grid/4,jj=start+rz*5+rx;
+          ground.push(xx,stageHeight(xx,zz),zz);gu.push(xx/9,zz/9);
+          if(rz && rx)gi.push(jj-6,jj,jj-5,jj-6,jj-1,jj);
+        }
+      }else {const n=gridIndices.length-1,tl=gridIndices[n-cols-1];gi.push(tl,k,gridIndices[n-cols],tl,gridIndices[n-1],k);}
+    }
   }
   surface(ground,gu,gi,'trail_pasture.jpg',0x94a176);
   const road=[],ru=[],ri=[],shades=[],obstacles=new Map(),pose=new T.Object3D(),batches=new Map();
@@ -78,7 +117,8 @@ export function createRallyStage(forest){
       const x=p.x-dir.z*edge,z=p.z+dir.x*edge;
       road.push(x,stageHeight(x,z)+.09,z);ru.push(edge/4.3,i*spacing/4.3);
       const shade=tone[j]*(.95+.05*random(i+j));
-      shades.push(shade,shade*.95,shade*.88,Math.abs(side)===1?0:1);
+      const tint=surfaceAt(i).tint;
+      shades.push(shade*tint[0],shade*tint[1],shade*tint[2],Math.abs(side)===1?0:1);
       const k=road.length/3-1,n=lanes.length;if(i && j)ri.push(k-n-1,k-1,k,k-n-1,k,k-n);
     }
     for(const side of [-1,1]){
@@ -103,6 +143,60 @@ export function createRallyStage(forest){
     mesh.castShadow=type==='pine'||type==='birch';mesh.receiveShadow=true;group.add(mesh);
   }
   surface(road,ru,ri,'trail_gravel.jpg',0xf1d6b3,shades);
+  // Marshalled viewing areas face the road, with cameras and fans behind tape.
+  const parts=new Map(),cylinder=new T.CylinderGeometry(1,1,1,7),ball=new T.SphereGeometry(1,8,6),box=new T.BoxGeometry();
+  const person=new T.Object3D(),up=new T.Vector3(0,1,0);
+  function piece(geometry,x,y,z,w,h,d,color,rot=0){
+    pose.position.set(x,y,z);pose.rotation.set(rot,0,0);pose.scale.set(w,h,d);pose.updateMatrix();
+    if(!parts.has(geometry))parts.set(geometry,[]);
+    parts.get(geometry).push([new T.Matrix4().multiplyMatrices(person.matrix,pose.matrix),color]);
+  }
+  function arm(a,b,color){
+    const delta=b.clone().sub(a);pose.position.copy(a).lerp(b,.5);pose.quaternion.setFromUnitVectors(up,delta.clone().normalize());
+    pose.scale.set(.068,delta.length(),.068);pose.updateMatrix();
+    parts.get(cylinder).push([new T.Matrix4().multiplyMatrices(person.matrix,pose.matrix),color]);
+  }
+  for(const [site,metres] of [20,172,465,887,1240,1690,2180,2850,3450,4260,4960,length-14].entries()){
+    const i=Math.round(metres/spacing),p=path[i],dir=tangent(i),side=site%2?1:-1;
+    const facing=Math.atan2(dir.z*side,-dir.x*side);
+    const place=(across,along)=>{
+      const x=p.x-dir.z*across*side+dir.x*along,z=p.z+dir.x*across*side+dir.z*along;
+      person.position.set(x,stageHeight(x,z),z);person.rotation.y=facing;person.updateMatrix();
+    };
+    for(let j=0;j<9;j++){
+      place(8.7+random(i+j)*2.8,(j-4)*1.45+random(j+i));
+      const skin=[0xc69268,0x936647,0xe2b397][j%3],coat=[0xad4030,0x344c69,0xb5a43e,0x486747,0xc6b899][(site+j)%5];
+      const h=.9+.17*random(i-j);person.scale.setScalar(h);person.updateMatrix();
+      for(const side of [-1,1])piece(cylinder,.115*side,.48,0,.099,.89,.096,0x313739);
+      piece(ball,0,1.19,0,.265,.40,.19,coat);piece(ball,0,1.73,0,.15,.19,.145,skin);
+      const photo=j%4===0;
+      for(const hand of [-1,1]){
+        const shoulder=new T.Vector3(.2*hand,1.41,0),elbow=new T.Vector3(.36*hand,photo?1.30:1.46,.11);
+        arm(shoulder,elbow,coat);
+        arm(elbow,new T.Vector3((photo?.105:.45)*hand,photo?1.63:1.77+.1*random(j),photo?.24:.08),skin);
+      }
+      if(photo){piece(box,0,1.64,.24,.26,.17,.12,0x292d2b);piece(cylinder,0,1.63,.42,.073,.30,.073,0x434644,Math.PI/2);}
+      person.scale.setScalar(1);
+    }
+    for(const offset of [-8,0,8]){place(7.4,offset);piece(cylinder,0,.58,0,.065,1.16,.065,0x886946);}
+    for(let j=0;j<16;j++){place(7.4,j-7.5);piece(box,0,1,0,1.03,.085,.045,j%2?0xf1ece0:0xcb472a);}
+  }
+  const chicanes=[340,1350,3150,5040];
+  for(const entry of chicanes)for(let row=0;row<3;row++){
+    const i=Math.round((entry+row*14)/spacing),p=path[i],dir=tangent(i),side=row%2?1:-1;
+    for(let j=0;j<3;j++){
+      const off=side*(.42+j*1.34),x=p.x-dir.z*off,z=p.z+dir.x*off,y=stageHeight(x,z);
+      person.position.set(x,y,z);person.rotation.y=Math.atan2(dir.x,dir.z);person.updateMatrix();
+      piece(cylinder,0,.65,0,.80,1.30,.80,0xb69253);piece(cylinder,0,.83,0,.815,.13,.815,0xc95536);
+      const cell=key(x,z);if(!obstacles.has(cell))obstacles.set(cell,[]);
+      obstacles.get(cell).push({x,z,r:.79,top:y+1.30,kind:'bale'});
+    }
+  }
+  for(const [geometry,instances] of parts){
+    const mesh=new T.InstancedMesh(geometry,new T.MeshLambertMaterial(),instances.length);
+    instances.forEach(([matrix,color],i)=>{mesh.setMatrixAt(i,matrix);mesh.setColorAt(i,new T.Color(color));});
+    mesh.castShadow=mesh.receiveShadow=true;group.add(mesh);
+  }
   for(const i of [0,path.length-1]){
     const p=path[i],dir=tangent(i),bar=new T.Mesh(new T.BoxGeometry(11,.74,.38),new T.MeshStandardMaterial({color:i?0xd95932:0xf0cc61}));
     bar.rotation.y=Math.atan2(dir.x,dir.z);bar.position.set(p.x,stageHeight(p.x,p.z)+4.9,p.z);group.add(bar);
@@ -111,8 +205,11 @@ export function createRallyStage(forest){
       leg.position.set(p.x-dir.z*5.3*side,bar.position.y-2.5,p.z+dir.x*5.3*side);group.add(leg);
     }
   }
-  let next,elapsed,running,finished,lastCalled;
-  function reset(){lastCalled=-1;next=10;elapsed=0;running=false;finished=false;}
+  const hazardNotes=landmarks.map(f=>({i:f.index,id:f.height>0?8:9})).concat(chicanes.map(m=>({i:Math.round(m/spacing),id:10}))).sort((a,b)=>a.i-b.i);
+  let next,elapsed,running,finished,lastCalled,lastHazard,best=Infinity;
+  try{best=Number(localStorage.getItem('driveland.ouninpohja.challengeBest'))||Infinity;}catch{}
+  const formatTime=s=>Math.floor(s/60)+':'+(s%60).toFixed(1).padStart(4,'0');
+  function reset(){lastCalled=lastHazard=-1;next=10;elapsed=0;running=false;finished=false;}
   reset();
   function spawn(recover=false){
     const i=recover?Math.max(0,next-10):0,p=path[Math.min(i,path.length-1)],dir=tangent(Math.min(i,path.length-1));
@@ -125,11 +222,14 @@ export function createRallyStage(forest){
       if(running)elapsed+=dt;
       if(running && d<6 && Math.abs(next-index)<4){if(next===path.length-1){
         const end=path[next],dir=tangent(next);
-        if((x-end.x)*dir.x+(z-end.z)*dir.z>=0)finished=true;
+        if((x-end.x)*dir.x+(z-end.z)*dir.z>=0){
+          finished=true;
+          if(elapsed<best){best=elapsed;try{localStorage.setItem('driveland.ouninpohja.challengeBest',String(best));}catch{}}
+        }
       }else next=Math.min(path.length-1,next+10);}
     }
-    const clock=Math.floor(elapsed/60)+':'+(elapsed%60).toFixed(1).padStart(4,'0');
-    if(finished)return 'Flying finish · '+clock;
+    const clock=formatTime(elapsed);
+    if(finished)return 'Flying finish · '+clock+' · Best '+formatTime(best);
     if(!running)return 'SS13 Ouninpohja · Drive to start';
     if(index<0 || d>8 || index>next+6)return clock+' · Rejoin the stage';
     const note=turns.find(t=>t.i>=index && t.i<index+37);
@@ -137,10 +237,16 @@ export function createRallyStage(forest){
     const lead=Math.max(25,Math.min(110,speed*4.2+10));
     if(announce && dt>0 && speed>1){
       const upcoming=turns.find(n=>n.i>lastCalled && n.i>index && (n.i-index)*spacing<=lead);
-      if(upcoming && announce(grade(upcoming)*2+Number(upcoming.bend>0)))lastCalled=upcoming.i;
+      const warning=hazardNotes.find(n=>n.i>lastHazard && n.i>index && (n.i-index)*spacing<=lead+(n.id===10?18:0));
+      if(warning && (!upcoming || warning.i<=upcoming.i)){
+        if(announce(warning.id))lastHazard=warning.i;
+      }else if(upcoming && announce(grade(upcoming)*2+Number(upcoming.bend>0)))lastCalled=upcoming.i;
     }
     const call=note?['Fast','Medium','Tight','Hairpin'][grade(note)]+(note.bend>0?' right':' left')+' in '+Math.round((note.i-index)*spacing/5)*5+' m':'Straight';
-    return clock+' · '+call+' · '+((length-index*spacing)/1000).toFixed(1)+' km to finish';
+    const hazard=landmarks.find(f=>f.index>=index && (f.index-index)*spacing<Math.max(45,speed*3));
+    const chicane=chicanes.find(m=>index*spacing>=m-Math.max(85,speed*4) && index*spacing<m+29);
+    const warning=chicane?'Brake · Chicane · ':hazard?(hazard.height>0?'Crest':'Dip')+' · ':'';
+    return clock+' · '+surfaceAt(index).name+' · '+warning+call+' · '+((length-index*spacing)/1000).toFixed(1)+' km to finish';
   }
   function collide(body,radius,hit){
     for(let a=-1;a<=1;a++)for(let b=-1;b<=1;b++)for(const tree of obstacles.get(key(body.x+a*45,body.z+b*45))||[]){
@@ -151,5 +257,9 @@ export function createRallyStage(forest){
       if(vn<0){body.vx-=1.1*vn*nx;body.vz-=1.1*vn*nz;hit(tree.x+nx*tree.r,tree.z+nz*tree.r,nx,nz,-vn*.1,tree,false);}
     }
   }
-  return {group,nearest,spawn,reset,update,collide};
+  function roadContact(x,z){
+    const {index,d}=nearest(x,z);
+    return d<4.7?surfaceAt(index):{grip:.61,moisture:.32};
+  }
+  return {group,nearest,spawn,reset,update,collide,roadContact};
 }

@@ -191,7 +191,7 @@ export function createBeachAudio(){
   function prepareCalls(){
     if(calls || loadingCalls || ctx.currentTime<retryCallsAt)return;
     loadingCalls=true;
-    fetch('rally-calls.wav').then(r=>{
+    fetch('rally-calls.wav?v=2').then(r=>{
       if(!r.ok)throw Error('Co-driver recording unavailable');
       return r.arrayBuffer();
     }).then(data=>ctx.decodeAudioData(data)).then(buffer=>{calls=buffer;})

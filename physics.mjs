@@ -20,7 +20,7 @@ export function step(c,k,dt,submergedDepth=waterDepth(c.x,c.y),wheelGrip=null,sa
   const limit=Math.min(profile?.limit??200,areaLimit);
   const braking=throttle*forward<0;
   if(braking){
-    const brakeForce=180*Math.abs(throttle)*traction;
+    const brakeForce=(profile?.brakes??180)*Math.abs(throttle)*traction;
     forward=Math.sign(forward)*Math.max(0,Math.abs(forward)-brakeForce*dt);
     if(throttle<0)c.reverseDelay=.3;
   }else if(throttle<0 && c.reverseDelay>0){
@@ -37,7 +37,7 @@ export function step(c,k,dt,submergedDepth=waterDepth(c.x,c.y),wheelGrip=null,sa
   // Bleed off excess speed on entering a village or coming down a slope.
   if(forward>limit)forward=Math.max(limit,forward-46*dt);
   else if(forward< -36)forward=Math.min(-36,forward+55*dt);
-  sideways *= Math.exp(-dt*(drift?.9:grip)*(profile?.grip??1)*traction);
+  sideways *= Math.exp(-dt*(drift?(profile?.driftGrip??.9):grip)*(profile?.grip??1)*traction);
   c.vx=sx*forward+cz*sideways;c.vy=-cz*forward+sx*sideways;
   c.x+=c.vx*dt;c.y+=c.vy*dt;
   return {speed:Math.hypot(c.vx,c.vy),drift,depth};
