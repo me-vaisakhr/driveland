@@ -715,7 +715,7 @@ if(crashReason && accident.hidden)audio?.event('crash',.85);
 accident.hidden=!crashReason;
 document.querySelector('#incident').textContent=crashReason;
 let routeLabel='Free roam';
-if(stageActive)routeLabel=stage.update(x,z,started&&!paused?dt:0,(car.vx*Math.sin(car.a)-car.vy*Math.cos(car.a))*.1,sound&&!crashReason?audio?.announce:null);
+if(stageActive)routeLabel=stage.update(x,z,started&&!paused?dt:0,(car.vx*Math.sin(car.a)-car.vy*Math.cos(car.a))*.1,sound&&!crashReason?audio?.announce:null,sound?audio?.event:null,suv.group.position.y+1);
 else if(circuit?.visible){
   const {angle,offset}=circuitPosition(x,z);
   const delta=Math.atan2(Math.sin(angle-lastAngle),Math.cos(angle-lastAngle));

@@ -146,15 +146,22 @@ export function createRallyStage(forest){
   // Marshalled viewing areas face the road, with cameras and fans behind tape.
   const parts=new Map(),cylinder=new T.CylinderGeometry(1,1,1,7),ball=new T.SphereGeometry(1,8,6),box=new T.BoxGeometry();
   const person=new T.Object3D(),up=new T.Vector3(0,1,0);
+  const spectators=[],partMeshes=new Map();
+  let subject=null,joint=0;
+  function addPart(geometry,color){
+    if(!parts.has(geometry))parts.set(geometry,[]);
+    const instances=parts.get(geometry);
+    if(subject)subject.parts.push({geometry,index:instances.length,local:pose.matrix.clone(),joint});
+    instances.push([new T.Matrix4().multiplyMatrices(person.matrix,pose.matrix),color]);
+  }
   function piece(geometry,x,y,z,w,h,d,color,rot=0){
     pose.position.set(x,y,z);pose.rotation.set(rot,0,0);pose.scale.set(w,h,d);pose.updateMatrix();
-    if(!parts.has(geometry))parts.set(geometry,[]);
-    parts.get(geometry).push([new T.Matrix4().multiplyMatrices(person.matrix,pose.matrix),color]);
+    addPart(geometry,color);
   }
   function arm(a,b,color){
     const delta=b.clone().sub(a);pose.position.copy(a).lerp(b,.5);pose.quaternion.setFromUnitVectors(up,delta.clone().normalize());
     pose.scale.set(.068,delta.length(),.068);pose.updateMatrix();
-    parts.get(cylinder).push([new T.Matrix4().multiplyMatrices(person.matrix,pose.matrix),color]);
+    addPart(cylinder,color);
   }
   for(const [site,metres] of [20,172,465,887,1240,1690,2180,2850,3450,4260,4960,length-14].entries()){
     const i=Math.round(metres/spacing),p=path[i],dir=tangent(i),side=site%2?1:-1;
@@ -167,16 +174,19 @@ export function createRallyStage(forest){
       place(8.7+random(i+j)*2.8,(j-4)*1.45+random(j+i));
       const skin=[0xc69268,0x936647,0xe2b397][j%3],coat=[0xad4030,0x344c69,0xb5a43e,0x486747,0xc6b899][(site+j)%5];
       const h=.9+.17*random(i-j);person.scale.setScalar(h);person.updateMatrix();
+      const photo=j%4===0;
+      subject={parts:[],pos:person.position.clone(),h,facing,yaw:facing,photo,phase:random(i+73*j)*6.28,
+        wave:0,engaged:false,shotAt:0,flashUntil:0,awake:true};
+      spectators.push(subject);joint=0;
       for(const side of [-1,1])piece(cylinder,.115*side,.48,0,.099,.89,.096,0x313739);
       piece(ball,0,1.19,0,.265,.40,.19,coat);piece(ball,0,1.73,0,.15,.19,.145,skin);
-      const photo=j%4===0;
       for(const hand of [-1,1]){
-        const shoulder=new T.Vector3(.2*hand,1.41,0),elbow=new T.Vector3(.36*hand,photo?1.30:1.46,.11);
+        joint=hand;const shoulder=new T.Vector3(.2*hand,1.41,0),elbow=new T.Vector3(.36*hand,photo?1.30:1.46,.11);
         arm(shoulder,elbow,coat);
         arm(elbow,new T.Vector3((photo?.105:.45)*hand,photo?1.63:1.77+.1*random(j),photo?.24:.08),skin);
       }
-      if(photo){piece(box,0,1.64,.24,.26,.17,.12,0x292d2b);piece(cylinder,0,1.63,.42,.073,.30,.073,0x434644,Math.PI/2);}
-      person.scale.setScalar(1);
+      joint=2;if(photo){piece(box,0,1.64,.24,.26,.17,.12,0x292d2b);piece(cylinder,0,1.63,.42,.073,.30,.073,0x434644,Math.PI/2);}
+      subject=null;joint=0;person.scale.setScalar(1);
     }
     for(const offset of [-8,0,8]){place(7.4,offset);piece(cylinder,0,.58,0,.065,1.16,.065,0x886946);}
     for(let j=0;j<16;j++){place(7.4,j-7.5);piece(box,0,1,0,1.03,.085,.045,j%2?0xf1ece0:0xcb472a);}
@@ -194,8 +204,62 @@ export function createRallyStage(forest){
   }
   for(const [geometry,instances] of parts){
     const mesh=new T.InstancedMesh(geometry,new T.MeshLambertMaterial(),instances.length);
+    partMeshes.set(geometry,mesh);mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
     instances.forEach(([matrix,color],i)=>{mesh.setMatrixAt(i,matrix);mesh.setColorAt(i,new T.Color(color));});
     mesh.castShadow=mesh.receiveShadow=true;group.add(mesh);
+  }
+  const flashes=new T.InstancedMesh(ball,new T.MeshBasicMaterial({color:0xfff9db,toneMapped:false}),spectators.length);
+  flashes.name='Camera flashes';flashes.count=0;flashes.frustumCulled=false;group.add(flashes);
+  const jointMatrix=new T.Matrix4(),localMatrix=new T.Matrix4(),pivot=new T.Vector3(),offset=new T.Vector3();
+  let crowdClock=0;
+  function updateCrowd(x,y,z,dt,speed,event){
+    if(dt<=0)return;
+    crowdClock+=dt;flashes.count=0;
+    for(const fan of spectators){
+      const dx=x-fan.pos.x,dz=z-fan.pos.z,distance=Math.hypot(dx,dz);
+      const watching=distance<37;
+      if(!watching && !fan.awake)continue;
+      const angle=watching?Math.atan2(dx,dz):fan.facing;
+      const delta=Math.atan2(Math.sin(angle-fan.yaw),Math.cos(angle-fan.yaw));
+      fan.yaw+=T.MathUtils.clamp(delta,-dt*3.8,dt*3.8);
+      const excited=distance<28 && speed>2;
+      if(excited && !fan.engaged){
+        fan.engaged=true;fan.shotAt=crowdClock+.18+fan.phase*.09;
+        if(!fan.photo)event?.('cheer',.7,distance);
+      }else if(distance>34)fan.engaged=false;
+      fan.wave=T.MathUtils.damp(fan.wave,excited?1:0,5,dt);
+      person.position.copy(fan.pos);person.rotation.set(0,fan.yaw,0);person.scale.setScalar(fan.h);
+      if(!fan.photo)person.position.y+=fan.wave*.075*(1+Math.sin(crowdClock*7+fan.phase));
+      person.updateMatrix();
+      const aim=watching?T.MathUtils.clamp(Math.atan2(fan.pos.y+1.63*fan.h-y,Math.max(1,distance)),-.55,.65):0;
+      if(fan.photo && excited && Math.abs(delta)<.24 && crowdClock>=fan.shotAt){
+        fan.flashUntil=crowdClock+.11;fan.shotAt=crowdClock+1.6+.19*fan.phase;
+        event?.('shutter',.55,distance);
+      }
+      for(const part of fan.parts){
+        localMatrix.copy(part.local);
+        if(part.joint){
+          if(fan.photo){pivot.set(0,1.64,.07);jointMatrix.makeRotationX(aim);}
+          else{
+            const side=part.joint;pivot.set(.2*side,1.41,0);
+            const swing=fan.wave*.39*Math.sin(crowdClock*6+fan.phase+side);
+            jointMatrix.makeRotationZ(side*(-1.15*(1-fan.wave)+swing));
+          }
+          offset.copy(pivot).applyMatrix4(jointMatrix);
+          jointMatrix.setPosition(offset.subVectors(pivot,offset));
+          localMatrix.premultiply(jointMatrix);
+        }
+        localMatrix.premultiply(person.matrix);
+        const mesh=partMeshes.get(part.geometry);mesh.setMatrixAt(part.index,localMatrix);mesh.instanceMatrix.needsUpdate=true;
+      }
+      if(fan.photo && fan.flashUntil>crowdClock){
+        pose.position.set(0,1.64-.54*Math.sin(aim),.07+.54*Math.cos(aim));pose.rotation.set(0,0,0);
+        pose.scale.setScalar(.14+.37*(fan.flashUntil-crowdClock)/.11);pose.updateMatrix();
+        flashes.setMatrixAt(flashes.count++,localMatrix.multiplyMatrices(person.matrix,pose.matrix));
+      }
+      fan.awake=watching || fan.wave>.002 || Math.abs(delta)>.003;
+    }
+    if(flashes.count)flashes.instanceMatrix.needsUpdate=true;
   }
   for(const i of [0,path.length-1]){
     const p=path[i],dir=tangent(i),bar=new T.Mesh(new T.BoxGeometry(11,.74,.38),new T.MeshStandardMaterial({color:i?0xd95932:0xf0cc61}));
@@ -209,13 +273,17 @@ export function createRallyStage(forest){
   let next,elapsed,running,finished,lastCalled,lastHazard,best=Infinity;
   try{best=Number(localStorage.getItem('driveland.ouninpohja.challengeBest'))||Infinity;}catch{}
   const formatTime=s=>Math.floor(s/60)+':'+(s%60).toFixed(1).padStart(4,'0');
-  function reset(){lastCalled=lastHazard=-1;next=10;elapsed=0;running=false;finished=false;}
+  function reset(){
+    crowdClock=0;flashes.count=0;
+    for(const fan of spectators){fan.engaged=false;fan.flashUntil=fan.shotAt=fan.wave=0;fan.yaw=fan.facing;fan.awake=true;}
+    lastCalled=lastHazard=-1;next=10;elapsed=0;running=false;finished=false;}
   reset();
   function spawn(recover=false){
     const i=recover?Math.max(0,next-10):0,p=path[Math.min(i,path.length-1)],dir=tangent(Math.min(i,path.length-1));
     return {x:p.x*10,y:p.z*10,a:Math.atan2(dir.x,-dir.z)};
   }
-  function update(x,z,dt,speed=0,announce=null){
+  function update(x,z,dt,speed=0,announce=null,event=null,carY=stageHeight(x,z)+1){
+    updateCrowd(x,carY,z,dt,Math.abs(speed),event);
     const {index,d}=nearest(x,z);
     if(dt>0 && !finished){
       if(index>=1 && index<=4 && d<6)running=true;

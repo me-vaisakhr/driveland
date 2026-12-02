@@ -127,8 +127,20 @@ export function createBeachAudio(){
   function event(kind,power=1,distance=0){
     const now=ctx.currentTime;
     if(!enabled || power<=0 || distance>65 || now<(cooldown[kind]||0))return;
-    cooldown[kind]=now+(kind==='gull'?1.1:.12);
+    cooldown[kind]=now+(kind==='cheer'?1.8:kind==='gull'?1.1:.12);
     const level=Math.min(1,power)/(1+(distance/16)**2);
+    if(kind==='cheer'){
+      for(let i=0;i<4;i++){
+        const at=now+i*.095,base=245+i*46;
+        tone('triangle',at,at+.52,base,base*1.65,base*1.18,.09*level);
+        tone('sine',at,at+.49,base*2,base*3.3,base*2.36,.033*level);
+      }
+      return;
+    }
+    if(kind==='shutter'){
+      tone('square',now,now+.019,840,1320,350,.046*level);
+      tone('triangle',now+.052,now+.083,630,910,220,.045*level);return;
+    }
     if(kind==='gull'){
       const base=770+Math.random()*160;
       for(const delay of [0,.31])tone('triangle',now+delay,now+delay+.27,base,base*1.58,base*.76,.095*level);
