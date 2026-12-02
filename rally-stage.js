@@ -116,7 +116,8 @@ export function createRallyStage(forest){
       const side=lanes[j],edge=side*(width+(Math.abs(side)>.85?.36*random(i+j):0));
       const x=p.x-dir.z*edge,z=p.z+dir.x*edge;
       road.push(x,stageHeight(x,z)+.09,z);ru.push(edge/4.3,i*spacing/4.3);
-      const shade=tone[j]*(.95+.05*random(i+j));
+      const grade=(stageHeight(x+dir.x,z+dir.z)-stageHeight(x-dir.x,z-dir.z))*.5;
+      const shade=tone[j]*(.95+.05*random(i+j))*T.MathUtils.clamp(1+.88*grade,.72,1.26);
       const tint=surfaceAt(i).tint;
       shades.push(shade*tint[0],shade*tint[1],shade*tint[2],Math.abs(side)===1?0:1);
       const k=road.length/3-1,n=lanes.length;if(i && j)ri.push(k-n-1,k-1,k,k-n-1,k,k-n);
@@ -175,7 +176,7 @@ export function createRallyStage(forest){
       const skin=[0xc69268,0x936647,0xe2b397][j%3],coat=[0xad4030,0x344c69,0xb5a43e,0x486747,0xc6b899][(site+j)%5];
       const h=.9+.17*random(i-j);person.scale.setScalar(h);person.updateMatrix();
       const photo=j%4===0;
-      subject={parts:[],pos:person.position.clone(),h,facing,yaw:facing,photo,phase:random(i+73*j)*6.28,
+      subject={site:site+1,parts:[],pos:person.position.clone(),h,facing,yaw:facing,photo,phase:random(i+73*j)*6.28,
         wave:0,engaged:false,shotAt:0,flashUntil:0,awake:true};
       spectators.push(subject);joint=0;
       for(const side of [-1,1])piece(cylinder,.115*side,.48,0,.099,.89,.096,0x313739);
@@ -212,7 +213,7 @@ export function createRallyStage(forest){
   flashes.name='Camera flashes';flashes.count=0;flashes.frustumCulled=false;group.add(flashes);
   const jointMatrix=new T.Matrix4(),localMatrix=new T.Matrix4(),pivot=new T.Vector3(),offset=new T.Vector3();
   let crowdClock=0;
-  function updateCrowd(x,y,z,dt,speed,event){
+  function updateCrowd(x,y,z,dt,speed,event,shutter){
     if(dt<=0)return;
     crowdClock+=dt;flashes.count=0;
     for(const fan of spectators){
@@ -232,9 +233,13 @@ export function createRallyStage(forest){
       if(!fan.photo)person.position.y+=fan.wave*.075*(1+Math.sin(crowdClock*7+fan.phase));
       person.updateMatrix();
       const aim=watching?T.MathUtils.clamp(Math.atan2(fan.pos.y+1.63*fan.h-y,Math.max(1,distance)),-.55,.65):0;
-      if(fan.photo && excited && Math.abs(delta)<.24 && crowdClock>=fan.shotAt){
+      if(fan.photo && excited && Math.abs(delta)<.12 && crowdClock>=fan.shotAt){
         fan.flashUntil=crowdClock+.11;fan.shotAt=crowdClock+1.6+.19*fan.phase;
         event?.('shutter',.55,distance);
+        const reach=(.07+.60*Math.cos(aim))*fan.h;
+        shutter?.({site:fan.site,x:fan.pos.x+Math.sin(fan.yaw)*reach,
+          y:fan.pos.y+(1.64-.60*Math.sin(aim))*fan.h,z:fan.pos.z+Math.cos(fan.yaw)*reach,
+          carX:x,carY:y,carZ:z,yaw:fan.yaw,tilt:aim});
       }
       for(const part of fan.parts){
         localMatrix.copy(part.local);
@@ -269,12 +274,35 @@ export function createRallyStage(forest){
       leg.position.set(p.x-dir.z*5.3*side,bar.position.y-2.5,p.z+dir.x*5.3*side);group.add(leg);
     }
   }
+  const preview=globalThis.document?.querySelector('#jump-preview'),previewCanvas=preview?.querySelector('canvas'),pen=previewCanvas?.getContext('2d');
+  let lastPreview=-Infinity;
+  function elevationPreview(index,y,speed,clock,driving){
+    if(!preview)return;
+    const feature=driving && landmarks.find(f=>f.index>=index-8 && (f.index-index)*spacing<Math.max(50,speed*3.4));
+    if(!feature || index<0){preview.hidden=true;return;}
+    preview.hidden=false;
+    if(clock>=lastPreview && clock-lastPreview<.06)return;
+    lastPreview=clock;
+    const metres=Math.round((feature.index-index)*spacing/5)*5;
+    const clearance=Math.max(0,y-1-stageHeight(path[index].x,path[index].z));
+    preview.firstElementChild.textContent=(feature.height>0?'Crest':'Dip')+(clearance>.35?' · Airborne':metres>0?' · '+metres+' m':'');
+    const start=Math.max(0,index-7),end=Math.min(path.length-1,index+28),coords=[];
+    let min=Infinity,max=-Infinity;
+    for(let n=start;n<=end;n++){
+      const h=stageHeight(path[n].x,path[n].z);coords.push(h);min=Math.min(min,h);max=Math.max(max,h);
+    }
+    const sx=n=>6+276*n/Math.max(1,end-start),sy=h=>65-(h-min)*48/Math.max(4,max-min+clearance);
+    pen.clearRect(0,0,288,80);pen.beginPath();
+    coords.forEach((h,n)=>{if(n)pen.lineTo(sx(n),sy(h));else pen.moveTo(sx(n),sy(h));});
+    pen.strokeStyle='#dbc89c';pen.lineWidth=3;pen.stroke();pen.lineTo(sx(end-start),80);pen.lineTo(6,80);pen.closePath();pen.fillStyle='#a7ad7340';pen.fill();
+    pen.beginPath();pen.arc(sx(index-start),sy(coords[index-start]+clearance)-5,6,0,Math.PI*2);pen.fillStyle='#ffcc64';pen.fill();
+  }
   const hazardNotes=landmarks.map(f=>({i:f.index,id:f.height>0?8:9})).concat(chicanes.map(m=>({i:Math.round(m/spacing),id:10}))).sort((a,b)=>a.i-b.i);
   let next,elapsed,running,finished,lastCalled,lastHazard,best=Infinity;
   try{best=Number(localStorage.getItem('driveland.ouninpohja.challengeBest'))||Infinity;}catch{}
   const formatTime=s=>Math.floor(s/60)+':'+(s%60).toFixed(1).padStart(4,'0');
   function reset(){
-    crowdClock=0;flashes.count=0;
+    lastPreview=-Infinity;if(preview)preview.hidden=true;crowdClock=0;flashes.count=0;
     for(const fan of spectators){fan.engaged=false;fan.flashUntil=fan.shotAt=fan.wave=0;fan.yaw=fan.facing;fan.awake=true;}
     lastCalled=lastHazard=-1;next=10;elapsed=0;running=false;finished=false;}
   reset();
@@ -282,8 +310,8 @@ export function createRallyStage(forest){
     const i=recover?Math.max(0,next-10):0,p=path[Math.min(i,path.length-1)],dir=tangent(Math.min(i,path.length-1));
     return {x:p.x*10,y:p.z*10,a:Math.atan2(dir.x,-dir.z)};
   }
-  function update(x,z,dt,speed=0,announce=null,event=null,carY=stageHeight(x,z)+1){
-    updateCrowd(x,carY,z,dt,Math.abs(speed),event);
+  function update(x,z,dt,speed=0,announce=null,event=null,carY=stageHeight(x,z)+1,shutter=null){
+    updateCrowd(x,carY,z,dt,Math.abs(speed),event,finished?null:shutter);
     const {index,d}=nearest(x,z);
     if(dt>0 && !finished){
       if(index>=1 && index<=4 && d<6)running=true;
@@ -296,6 +324,7 @@ export function createRallyStage(forest){
         }
       }else next=Math.min(path.length-1,next+10);}
     }
+    elevationPreview(index,carY,speed,elapsed,running && !finished && d<9);
     const clock=formatTime(elapsed);
     if(finished)return 'Flying finish · '+clock+' · Best '+formatTime(best);
     if(!running)return 'SS13 Ouninpohja · Drive to start';
@@ -329,5 +358,5 @@ export function createRallyStage(forest){
     const {index,d}=nearest(x,z);
     return d<4.7?surfaceAt(index):{grip:.61,moisture:.32};
   }
-  return {group,nearest,spawn,reset,update,collide,roadContact};
+  return {group,nearest,spawn,reset,update,collide,roadContact,get finished(){return finished;}};
 }

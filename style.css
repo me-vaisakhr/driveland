@@ -120,3 +120,16 @@ body:has(#intro[hidden]):has(#paused[hidden]),body:has(#intro[hidden]):has(#paus
 
 #portrait-help{display:none}
 @media(pointer:coarse) and (orientation:portrait){#portrait-help{display:block;font:13px/1.4 system-ui;color:#fff4de;margin:0 0 12px}}
+
+#view-photos{position:fixed;right:max(1rem,env(safe-area-inset-right));top:calc(5rem + env(safe-area-inset-top));z-index:8}
+#rally-album{box-sizing:border-box;width:min(52rem,94vw);max-height:92dvh;overflow:auto;background:#162720;color:#fff4dc;border:1px solid #657369;border-radius:1rem;padding:clamp(.75rem,2vw,1.4rem)}
+#rally-album::backdrop{background:#0a1413ce}
+#rally-album .album-heading,#rally-album nav{display:flex;align-items:center;justify-content:space-between;gap:.5rem}
+#rally-album h2{margin:0;font:italic 1.65rem Georgia,serif}
+#rally-album figure{margin:1rem 0}
+#rally-album img{display:block;width:100%;max-height:59dvh;object-fit:contain;background:#102019}
+#rally-album figcaption{margin-top:.6rem;font-size:.9rem}
+#rally-album button:disabled{opacity:.4}
+
+#jump-preview{position:fixed;pointer-events:none;left:max(1rem,env(safe-area-inset-left));top:calc(5.1rem + env(safe-area-inset-top));background:#193029d9;color:#fff5df;border:1px solid #c6c4a94d;border-radius:.75rem;padding:.48rem .65rem;font:600 .78rem system-ui;z-index:3}
+#jump-preview canvas{position:static;display:block;width:9rem;height:2.5rem;pointer-events:none}

@@ -1,3 +1,4 @@
+import {createRallyPhotos} from './rally-photos.js';
 import {createDriverOutline} from './driver-outline.js';
 import {createPuddles} from './puddles.js';
 import {createVillages} from './villages.js';
@@ -26,6 +27,8 @@ const beach=new T.Group();scene.add(beach);
 const world=createWorld(beach),trails=createTrails(scene,createVillages);
 const puddles=createPuddles(scene,terrainHeight,waterSurface,trailCenter,coast,(x,z)=>trails.isPaved(x,z));
 const locationPicker=document.querySelector('#destination');
+const album=createRallyPhotos(renderer,scene,()=>setPause(true),()=>setPause(false));
+const photoQueue=[];
 let stage=null,stageActive=false;
 let rural=false,circuit=null,lap=1,lapArc=0,lastAngle=0;
 const fleet={
@@ -382,6 +385,24 @@ function animalContact(hit){
 const landingPoint=new T.Vector3(),screenPoint=new T.Vector3(),jumpFocus=new T.Vector3();
 
 // Find the first intersection of the ballistic arc with the terrain ahead.
+const rallyShadow=new T.Mesh(new T.PlaneGeometry(1,1),new T.ShaderMaterial({
+  transparent:true,depthWrite:false,uniforms:{strength:{value:.25}},
+  vertexShader:'varying vec2 p;void main(){p=uv-.5;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+  fragmentShader:'varying vec2 p;uniform float strength;void main(){float a=1.-smoothstep(.17,.5,length(p));gl_FragColor=vec4(.09,.065,.045,a*strength);}'
+}));
+rallyShadow.renderOrder=2;rallyShadow.visible=false;scene.add(rallyShadow);
+function updateStageShadow(x,z){
+  rallyShadow.visible=stageActive && started;
+  if(!rallyShadow.visible)return;
+  const ground=terrainHeight(x,z),clearance=Math.max(0,suv.group.position.y-ground);
+  const sx=Math.sin(car.a),cz=Math.cos(car.a);
+  const forward=(terrainHeight(x+sx,z-cz)-terrainHeight(x-sx,z+cz))*.5;
+  const across=(terrainHeight(x+cz,z+sx)-terrainHeight(x-cz,z-sx))*.5;
+  rallyShadow.position.set(x,ground+.18,z);
+  rallyShadow.rotation.set(-Math.PI/2+Math.atan(forward),-car.a,Math.atan(across),'YZX');
+  rallyShadow.scale.set(3.5+clearance*.22,6+clearance*.32,1);
+  rallyShadow.material.uniforms.strength.value=.34/(1+clearance*.35);
+}
 function predictLanding(x,z){
   const vx=car.vx*.1,vz=car.vy*.1;
   let previous=0,t=0;
@@ -702,7 +723,7 @@ if (!paused) {
 }
 const ease=1-Math.exp(-dt*3);const lead=stageActive?.048:.009;camX+=(x+car.vx*lead-camX)*ease;camZ+=(z+car.vy*lead-camZ)*ease;const base=rural?terrainHeight(camX,camZ):Math.max(0,terrainHeight(camX,camZ)-4);
 // Extra orthographic camera clearance keeps nearby ridges inside the near plane.
-if(rural)camera.position.set(camX-67,92+base,camZ+93);
+if(rural)camera.position.set(camX-67,(stageActive?66:92)+base,camZ+93);
 else camera.position.set(camX-32,46+base,camZ+44);
 camera.lookAt(camX+3,base,camZ-5);
 frameJump(x,z,base,dt);
@@ -715,7 +736,7 @@ if(crashReason && accident.hidden)audio?.event('crash',.85);
 accident.hidden=!crashReason;
 document.querySelector('#incident').textContent=crashReason;
 let routeLabel='Free roam';
-if(stageActive)routeLabel=stage.update(x,z,started&&!paused?dt:0,(car.vx*Math.sin(car.a)-car.vy*Math.cos(car.a))*.1,sound&&!crashReason?audio?.announce:null,sound?audio?.event:null,suv.group.position.y+1);
+if(stageActive)routeLabel=stage.update(x,z,started&&!paused?dt:0,(car.vx*Math.sin(car.a)-car.vy*Math.cos(car.a))*.1,sound&&!crashReason?audio?.announce:null,sound?audio?.event:null,suv.group.position.y+1,shot=>photoQueue.push(shot));
 else if(circuit?.visible){
   const {angle,offset}=circuitPosition(x,z);
   const delta=Math.atan2(Math.sin(angle-lastAngle),Math.cos(angle-lastAngle));
@@ -776,7 +797,12 @@ outlineDriver(suv.group,camera,loaded && started && depth<.12,innerWidth,innerHe
 if(touchDevice && (++shadowFrames>=2 && now-lastShadow>90 || lastShadow===-Infinity)){
   renderer.shadowMap.needsUpdate=true;lastShadow=now;shadowFrames=0;
 }
-renderer.render(scene,camera);requestAnimationFrame(render)}requestAnimationFrame(render);
+updateStageShadow(x,z);renderer.render(scene,camera);
+if(stageActive){
+  for(const shot of photoQueue)album.capture(shot,car.profile.label);
+  photoQueue.length=0;if(stage.finished)album.finish();
+}
+requestAnimationFrame(render)}requestAnimationFrame(render);
 function start(){if(!loaded)return;frameCount=frameSum=lastDriveFPS=0;started=true;audio?.setEnabled(sound);camera.zoom=1;camera.updateProjectionMatrix();document.querySelector('#intro').hidden=true;document.querySelector('#intro').style.display='none'}document.querySelector('#start').onclick=start;
 document.querySelector('#dunes').onclick=()=>{
   car.x=-80;car.y=-40;car.a=0;camX=-8;camZ=-4;previousFloor=null;start();
@@ -838,7 +864,7 @@ document.querySelector('#recover').onclick=()=>{
   crashReason='';wreckDamage=0;car.vx=car.vy=speed=depth=0;airborne=false;previousFloor=null;
   previous=null;strandedSeconds=0;clearKeys();updateJump(1/120);
 };
-document.querySelector('#reset').onclick=()=>{lap=1;lapArc=lastAngle=0;trails.stopPursuit();wildlifeNoticeUntil=0;jumpFocus.set(0,0,0);chips.length=chipMesh.count=0;lastContact=new WeakMap();suv.repair();car.steeringPull=car.coolingDamage=0;scenery.reset();suv.clean();smoke.clear();wreckDamage=0;crashReason='';airborne=false;previousFloor=null;jumpVelocity=0;strandedSeconds=recoveredUntil=0;props.reset();Object.assign(car,{x:0,y:0,a:circuit?.visible?0:rural?-Math.atan((trailCenter(.1)-trailCenter(-.1))/.2):.42,vx:0,vy:0});camX=camZ=speed=depth=0;if(stageActive){audio?.stopCall();stage.reset();Object.assign(car,stage.spawn());}clearKeys();previous=null;particles.length=0;waterWakes.clear();pGeo.setDrawRange(0,0);wetWheels.fill(false);wakeDelay.fill(0);previousFall=0;trackCount=trackIndex=trackMesh.count=0;exposedTracks.clear();for(let i=0;i<maxParticles;i++)pAlpha[i]=0;pGeo.attributes.alpha.needsUpdate=true;setPause(false)};
+document.querySelector('#reset').onclick=()=>{lap=1;lapArc=lastAngle=0;trails.stopPursuit();wildlifeNoticeUntil=0;jumpFocus.set(0,0,0);chips.length=chipMesh.count=0;lastContact=new WeakMap();suv.repair();car.steeringPull=car.coolingDamage=0;scenery.reset();suv.clean();smoke.clear();wreckDamage=0;crashReason='';airborne=false;previousFloor=null;jumpVelocity=0;strandedSeconds=recoveredUntil=0;props.reset();Object.assign(car,{x:0,y:0,a:circuit?.visible?0:rural?-Math.atan((trailCenter(.1)-trailCenter(-.1))/.2):.42,vx:0,vy:0});camX=camZ=speed=depth=0;if(stageActive){album.clear();photoQueue.length=0;audio?.stopCall();stage.reset();Object.assign(car,stage.spawn());}clearKeys();previous=null;particles.length=0;waterWakes.clear();pGeo.setDrawRange(0,0);wetWheels.fill(false);wakeDelay.fill(0);previousFall=0;trackCount=trackIndex=trackMesh.count=0;exposedTracks.clear();for(let i=0;i<maxParticles;i++)pAlpha[i]=0;pGeo.attributes.alpha.needsUpdate=true;setPause(false)};
 document.querySelector('#sound').onclick=async()=>{
   audio??=createBeachAudio();await audio.ctx.resume();sound=!sound;audio.setEnabled(sound&&!paused);if(stageActive && sound)audio.prepareCalls();
   document.querySelector('#sound').textContent=sound?'Sound on':'Sound off';
@@ -859,6 +885,8 @@ function changeLocation(){
   if(key==='circuit' && !circuit){circuit=createDirtCircuit();scene.add(circuit);}
   if(circuit)circuit.visible=key==='circuit';
   audio?.stopCall();
+  document.querySelector('#jump-preview').hidden=true;
+  if(stageActive)album.clear();
   stageActive=key==='stage';
   if(stageActive && !stage){stage=createRallyStage(trails.forest);scene.add(stage.group);}
   if(stageActive && sound)audio?.prepareCalls();
