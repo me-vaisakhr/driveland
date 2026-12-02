@@ -59,10 +59,12 @@ function courseRelief(x,z){
   return 0;
 }
 export function terrainHeight(x,z){
+  if(region==="circuit")return 0;
   if(region!=='coast')return ruralHeight(x,z);
   return beachHeight(x,z)+courseRelief(x,z)+dunes.reduce((v,[cx,cz,h])=>v+ridge(x,z,cx,cz,h),0);
 }
 export function waterSurface(x,z,t){
+  if(region==="circuit")return -Infinity;
   if(region!=='coast'){
     const anchor=riverAnchor(z),distance=Math.abs(z-riverAxis(x,anchor));
     if(distance<=riverRadius(x,anchor))return riverLevel(x,anchor);
@@ -226,6 +228,50 @@ const pebbleGeo=new T.IcosahedronGeometry(.14,0),pebbles=new T.InstancedMesh(peb
 return {uniforms,ground,ocean,grass,updateGrass};}
 
 let region='coast';
+// The radius varies around the lap to form a sweeper and a tightening hairpin.
+const circuitRadius=a=>56+9*Math.sin(2*a)**2-12*Math.sin(a)**3;
+function circuitPoint(a,offset=0){
+  const r=circuitRadius(a)+offset;
+  return [56-r*Math.cos(a),-1.38*r*Math.sin(a)];
+}
+export function circuitPosition(x,z){
+  const angle=Math.atan2(-z/1.38,56-x);
+  return {angle,offset:Math.hypot(56-x,z/1.38)-circuitRadius(angle)};
+}
+export function createDirtCircuit(){
+  const group=new T.Group();
+  const map=loadSand('trail_gravel.jpg',T.SRGBColorSpace);map.repeat.set(1,1);
+  const turf=loadSand('trail_pasture.jpg',T.SRGBColorSpace);turf.repeat.set(400,400);
+  const grass=new T.Mesh(new T.PlaneGeometry(4000,4000),new T.MeshStandardMaterial({map:turf,color:0x9aab76}));
+  grass.rotation.x=-Math.PI/2;grass.position.y=-.025;grass.receiveShadow=true;group.add(grass);
+  const p=[],uv=[],colors=[],indices=[];
+  const verges=[-6.3,-5,-3,-1.3,1.3,3,5,6.3],tints=[0x766a47,0xaf8053,0xc79262,0xad7750,0xaf7952,0xc79262,0xaf8053,0x766a47];
+  for(let i=0;i<=240;i++)for(let j=0;j<verges.length;j++){
+    const a=i/240*Math.PI*2,[x,z]=circuitPoint(a,verges[j]);
+    p.push(x,0,z);uv.push(x/7,z/7);colors.push(...new T.Color(tints[j]).toArray());
+    const k=i*verges.length+j;
+    if(i && j)indices.push(k-9,k-8,k,k-9,k,k-1);
+  }
+  const geometry=new T.BufferGeometry();
+  geometry.setAttribute('position',new T.Float32BufferAttribute(p,3));geometry.setAttribute('uv',new T.Float32BufferAttribute(uv,2));
+  geometry.setAttribute('color',new T.Float32BufferAttribute(colors,3));geometry.setIndex(indices);geometry.computeVertexNormals();
+  const road=new T.Mesh(geometry,new T.MeshStandardMaterial({map,vertexColors:true,side:T.DoubleSide}));road.receiveShadow=true;group.add(road);
+  const marker=new T.Object3D(),color=new T.Color();
+  const posts=new T.InstancedMesh(new T.CylinderGeometry(.12,.14,.85,6),new T.MeshStandardMaterial(),72);
+  for(let i=0;i<72;i++){
+    const a=Math.floor(i/2)*Math.PI/18,[x,z]=circuitPoint(a,i%2?6.65:-6.65);
+    marker.position.set(x,.42,z);marker.updateMatrix();posts.setMatrixAt(i,marker.matrix);
+    posts.setColorAt(i,color.setHex(i%4<2?0xd85b2d:0xffe6ba));
+  }
+  group.add(posts);
+  const line=new T.InstancedMesh(new T.BoxGeometry(.75,.025,.6),new T.MeshStandardMaterial(),32);
+  for(let i=0;i<32;i++){
+    const col=i%16,row=Math.floor(i/16);marker.position.set((col-7.5)*.75,.022,row*.6);marker.updateMatrix();
+    line.setMatrixAt(i,marker.matrix);line.setColorAt(i,color.setHex((row+col)%2?0xeee0c1:0x302d28));
+  }
+  group.add(line);return group;
+}
+
 export function setRegion(key){region=key;}
 // Choose a different adjacent landscape on every leg. The route stays
 // deterministic in both directions without looping a fixed stretch of hills.

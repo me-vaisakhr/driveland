@@ -9,6 +9,8 @@ const finish = [
 ];
 const assets={hilux83:'hilux83-mesh.gz',fj:'fj-mesh.gz',pickup:'pickup-mesh.gz',cabrio:'cabrio-mesh.gz'};
 export function createSUV(model='fj') {
+  const rally=model==='rally';
+  if(rally)model='pickup';
   const group=new T.Group(), wheels=[];
   const scale=.013, centerZ=-16.75;
   const [halfTrack,hubHeight,halfWheelbase] = {
@@ -23,7 +25,7 @@ export function createSUV(model='fj') {
     pivot.add(wheel);group.add(pivot);wheels.push({pivot,wheel,front:axle<0});
   }
   const materials=finish.map((color,id)=>new T.MeshStandardMaterial({
-    color:id===6 && model==='pickup'?0xbc6940:id===6 && model==='cabrio'?0x248a99:color,metalness:[8,14,18].includes(id)?.78:id===6?.23:.06,
+    color:id===6 && rally?0xe52e1b:id===6 && model==='pickup'?0xbc6940:id===6 && model==='cabrio'?0x248a99:color,metalness:[8,14,18].includes(id)?.78:id===6?.23:.06,
     roughness:[6,7,8,9,14,15,17,21,22].includes(id)?.21:.65,
     transparent:id===9||id===21,opacity:id===9?.25:id===21?.8:1,depthWrite:id!==9
   }));
@@ -255,6 +257,20 @@ export function createSUV(model='fj') {
         [mat.map,mat.roughnessMap,mat.emissiveMap,mat.normalMap]=textures;
         mat.metalnessMap=mat.roughnessMap;mat.metalness=mat.roughness=1;
         mat.side=T.DoubleSide;mat.alphaTest=.25;mat.needsUpdate=true;
+      }
+    }
+    if(rally){
+      // A bed-mounted spare, race number and gravel flaps distinguish the rally build.
+      const spare=wheels[0].wheel.clone();spare.rotation.z=Math.PI/2;spare.position.set(0,1.26,2.02);group.add(spare);
+      const plate=document.createElement('canvas');plate.width=256;plate.height=192;
+      const ink=plate.getContext('2d');ink.fillStyle='#fff3d4';ink.fillRect(0,0,256,192);
+      ink.fillStyle='#232824';ink.font='italic bold 165px Arial';ink.textAlign='center';ink.fillText('27',122,152);
+      const decal=new T.CanvasTexture(plate);decal.colorSpace=T.SRGBColorSpace;
+      const panel=new T.Mesh(new T.PlaneGeometry(.98,.75),new T.MeshStandardMaterial({map:decal}));
+      panel.rotation.x=-Math.PI/2;panel.position.set(0,2.49,-.50);group.add(panel);
+      for(const {pivot} of wheels){
+        const flap=new T.Mesh(new T.BoxGeometry(.37,.40,.055),materials[3]);
+        flap.position.copy(pivot.position);flap.position.z+=.45;flap.position.y-=.13;group.add(flap);
       }
     }
     if(model!=='fj')return;

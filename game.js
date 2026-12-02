@@ -6,7 +6,7 @@ import {bonnetSmoke} from './smoke.js';
 import {createBeachAudio} from './audio.js';
 import * as T from './vendor/three.module.js';
 import {shore,step,waterDepth} from './physics.mjs';
-import {setTerrainWeather,riverFordZ,inVillage,trailSection,createTrails,setRegion,trailCenter,createWorld,terrainHeight,coast,washDistance,waterSurface} from './world.js';
+import {createDirtCircuit,circuitPosition,setTerrainWeather,riverFordZ,inVillage,trailSection,createTrails,setRegion,trailCenter,createWorld,terrainHeight,coast,washDistance,waterSurface} from './world.js';
 import {furnishBeach} from './scenery.js';
 import {beachObjects} from './wildlife.js';
 import {createSUV} from './suv.js';
@@ -26,8 +26,9 @@ const beach=new T.Group();scene.add(beach);
 const world=createWorld(beach),trails=createTrails(scene,createVillages);
 const puddles=createPuddles(scene,terrainHeight,waterSurface,trailCenter,coast,(x,z)=>trails.isPaved(x,z));
 const locationPicker=document.querySelector('#destination');
-let rural=false;
+let rural=false,circuit=null,lap=1,lapArc=0,lastAngle=0;
 const fleet={
+  rally:{footprint:[1.26,3.28,3.63,1910],label:"Hilux Rally Raid",description:"Dirt racer · quick acceleration and loose-surface grip",power:1.20,turn:1.07,grip:1.25,limit:213,intake:1.28},
   hilux83:{footprint:[1.37,2.91,3.78,1560],label:'1983 Toyota Hilux',description:'Classic pickup · gentle acceleration',power:.84,turn:1.02,grip:1.08,limit:174,intake:1.05},
   fj:{footprint:[1.24,2.84,3.28,1970],label:'Toyota FJ Cruiser',description:'Deep wading · balanced handling',power:1,turn:1,grip:1,limit:200,intake:2.4},
   pickup:{footprint:[1.26,3.28,3.63,1910],label:'Toyota Hilux Mk8',description:'Steady on loose sand · wide turns',power:.91,turn:.86,grip:1.21,limit:188,intake:1.28},
@@ -424,7 +425,7 @@ function wheelSupport(t){
     const depth=Math.max(0,surface-floor)*edge;
     // The full swash band stays damp when a wave pulls back.
     const moisture=rural?Math.min(1,.18+depth*3):Math.min(1,Math.max(0,(x-coast(z)+10)/4.4));
-    const dryGrip=rural?(Math.abs(x-trailCenter(z))<3.4?.95:.76):1;
+    const dryGrip=circuit?.visible?(Math.abs(circuitPosition(x,z).offset)<6?.97:.66):rural?(Math.abs(x-trailCenter(z))<3.4?.95:.76):1;
     const grip=dryGrip*(1-.24*Math.min(1,depth/.18))/(1+.38*depth*depth);
     tires.push({x,z,floor,depth,moisture,grip});
     heights.push(floor);depths.push(depth);
@@ -489,6 +490,7 @@ function intakeSubmerged(){
   return waterSurface(x,z,time)>=y;
 }
 function placeOnDryTrail(){
+  if(circuit?.visible){car.x=car.y=car.a=camX=camZ=lapArc=lastAngle=0;return;}
   const startZ=car.y/10,oldHeading=car.a;
   let best=null;
   // The center of each trail is kept clear of rocks, trees and farm fences.
@@ -630,7 +632,7 @@ function advanceCar(dt){
     car.x+=car.vx*dt;car.y+=car.vy*dt;
   }else{
     const controls=crashReason || (support.depth>.5 && intakeSubmerged())?{}:keys;
-    const areaLimit=rural && inVillage(car.x/10,car.y/10)?112:Infinity;
+    const areaLimit=rural && !circuit?.visible && inVillage(car.x/10,car.y/10)?112:Infinity;
     step(car,controls,dt,support.depth,support.grip*(car.weatherGrip??1),support.firmness,areaLimit);
     // Gravity along the contact plane slows the climb and accelerates the descent.
     const along=-98.1*Math.sin(support.pitch)*support.grip*dt;
@@ -704,7 +706,16 @@ if(crashReason && accident.hidden)audio?.event('crash',.85);
 accident.hidden=!crashReason;
 document.querySelector('#incident').textContent=crashReason;
 let routeLabel='Free roam';
-if(rural){
+if(circuit?.visible){
+  const {angle,offset}=circuitPosition(x,z);
+  const delta=Math.atan2(Math.sin(angle-lastAngle),Math.cos(angle-lastAngle));
+  if(started && !paused){
+    if(Math.abs(offset)>6.4)lapArc=0;
+    else lapArc+=delta;
+    if(lastAngle<0 && angle>=0 && delta>0){if(lapArc>6.1)lap++;lapArc=0;}
+  }
+  lastAngle=angle;routeLabel='Red Clay Circuit · Lap '+lap;
+}else if(rural){
   routeLabel=trailSection(z);
   const ford=riverFordZ(z),distance=Math.abs(ford-z);
   if(distance>=7 && distance<90 && Math.abs(x-trailCenter(z))<9 && (ford-z)*Math.cos(car.a)<0)
@@ -740,7 +751,7 @@ if(rural){
       speed:speedAtBody,width,front,rear,mass,onContact:animalContact}
     : null;
   const driver={width,front,rear,heading:car.a,y:suv.group.position.y+.15,speed:speed*.1,grounded:started && !paused && !airborne};
-  if(trails.update(x,z,time,vehicle,weather.wind,weather.trafficLights,weather,driver)){
+  if(!circuit?.visible && trails.update(x,z,time,vehicle,weather.wind,weather.trafficLights,weather,driver)){
     car.vx=car.vy=speed=0;
     audio?.updateSiren(Infinity);
     setPause(true,true);
@@ -817,7 +828,7 @@ document.querySelector('#recover').onclick=()=>{
   crashReason='';wreckDamage=0;car.vx=car.vy=speed=depth=0;airborne=false;previousFloor=null;
   previous=null;strandedSeconds=0;clearKeys();updateJump(1/120);
 };
-document.querySelector('#reset').onclick=()=>{trails.stopPursuit();wildlifeNoticeUntil=0;jumpFocus.set(0,0,0);chips.length=chipMesh.count=0;lastContact=new WeakMap();suv.repair();car.steeringPull=car.coolingDamage=0;scenery.reset();suv.clean();smoke.clear();wreckDamage=0;crashReason='';airborne=false;previousFloor=null;jumpVelocity=0;strandedSeconds=recoveredUntil=0;props.reset();Object.assign(car,{x:0,y:0,a:rural?-Math.atan((trailCenter(.1)-trailCenter(-.1))/.2):.42,vx:0,vy:0});camX=camZ=speed=depth=0;clearKeys();previous=null;particles.length=0;waterWakes.clear();pGeo.setDrawRange(0,0);wetWheels.fill(false);wakeDelay.fill(0);previousFall=0;trackCount=trackIndex=trackMesh.count=0;exposedTracks.clear();for(let i=0;i<maxParticles;i++)pAlpha[i]=0;pGeo.attributes.alpha.needsUpdate=true;setPause(false)};
+document.querySelector('#reset').onclick=()=>{lap=1;lapArc=lastAngle=0;trails.stopPursuit();wildlifeNoticeUntil=0;jumpFocus.set(0,0,0);chips.length=chipMesh.count=0;lastContact=new WeakMap();suv.repair();car.steeringPull=car.coolingDamage=0;scenery.reset();suv.clean();smoke.clear();wreckDamage=0;crashReason='';airborne=false;previousFloor=null;jumpVelocity=0;strandedSeconds=recoveredUntil=0;props.reset();Object.assign(car,{x:0,y:0,a:circuit?.visible?0:rural?-Math.atan((trailCenter(.1)-trailCenter(-.1))/.2):.42,vx:0,vy:0});camX=camZ=speed=depth=0;clearKeys();previous=null;particles.length=0;waterWakes.clear();pGeo.setDrawRange(0,0);wetWheels.fill(false);wakeDelay.fill(0);previousFall=0;trackCount=trackIndex=trackMesh.count=0;exposedTracks.clear();for(let i=0;i<maxParticles;i++)pAlpha[i]=0;pGeo.attributes.alpha.needsUpdate=true;setPause(false)};
 document.querySelector('#sound').onclick=async()=>{
   audio??=createBeachAudio();await audio.ctx.resume();sound=!sound;audio.setEnabled(sound&&!paused);
   document.querySelector('#sound').textContent=sound?'Sound on':'Sound off';
@@ -835,11 +846,13 @@ driveLocation.onchange=()=>{
 function changeLocation(){
   const key=locationPicker.value;
   setRegion(key);rural=key!=='coast';beach.visible=!rural;
-  trails.select(rural);
+  if(key==='circuit' && !circuit){circuit=createDirtCircuit();scene.add(circuit);}
+  if(circuit)circuit.visible=key==='circuit';
+  trails.select(rural && key!=='circuit');
   document.querySelector('#dunes').hidden=rural;
   driveLocation.value=key;
   document.querySelector('#reset').click();
   try{localStorage.setItem('shoreline.location',key);}catch{}
 }
 locationPicker.onchange=changeLocation;
-try{const saved=localStorage.getItem('shoreline.location');if(['country','ridge'].includes(saved)){locationPicker.value=saved;changeLocation();}}catch{}
+try{const saved=localStorage.getItem('shoreline.location');if(['country','ridge','circuit'].includes(saved)){locationPicker.value=saved;changeLocation();}}catch{}

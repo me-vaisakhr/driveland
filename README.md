@@ -2,7 +2,7 @@
 
 **[Play Driveland in your browser](https://me-vaisakhr.github.io/driveland/)**
 
-Pick a vehicle in the garage, choose a location, and select **Start driving**. Jump the dunes at Sunset Coast, take a pickup through the villages of Rolling Countryside, or follow Ridgeline Trail to a river crossing. For a night drive, open **Pause**, set the time to **Night**, and look for fireflies along the rice paddies.
+Pick a vehicle in the garage, choose a location, and select **Start driving**. Jump the dunes at Sunset Coast, take a pickup through the villages of Rolling Countryside, or follow Ridgeline Trail to a river crossing. Choose **Red Clay Circuit** and **Hilux Rally Raid #27** for dirt laps. Start in the direction the truck faces and stay between the course markers to count a lap. For a night drive, open **Pause**, set the time to **Night**, and look for fireflies along the rice paddies.
 
 ## Controls
 
