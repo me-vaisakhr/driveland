@@ -149,3 +149,5 @@ body:has(#intro[hidden]):has(#paused[hidden]),body:has(#intro[hidden]):has(#paus
 
 body:has(#accident:not([hidden])) :is(#stage-map,#jump-preview){visibility:hidden}
 #race-progress:not([hidden]){display:block;font:600 .8rem/1.4 system-ui;color:#fff3c9;font-variant-numeric:tabular-nums}
+
+#race-split:not([hidden]){display:block;width:fit-content;padding:.2rem .45rem;border-radius:.35rem;background:#19332cdd;color:#fff4d9;font:600 .83rem system-ui;font-variant-numeric:tabular-nums}

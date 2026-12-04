@@ -471,23 +471,64 @@ export function createRallyStage(forest){
   const hazardNotes=landmarks.map(f=>({i:f.index,id:f.height>0?8:9})).concat(chicanes.map(m=>({i:Math.round(m/spacing),id:10}))).sort((a,b)=>a.i-b.i);
   let remaining=length,next,elapsed,running,finished,lastCalled,lastHazard,best=Infinity;
   try{best=Number(localStorage.getItem('driveland.ouninpohja.challengeBest'))||Infinity;}catch{}
+  // The old personal best only stored a finish time. Compare splits and poses
+  // against one complete, independently versioned recording.
+  const recordKey='driveland.ouninpohja.replay.v1';
+  const gates=[];
+  for(let metres=1000;metres<length;metres+=1000)gates.push(Math.round(metres/spacing));
+  let reference=null,frames=[],splits=[],cursor=0,interval=.12,splitText='',runVehicle='';
+  try{
+    const saved=JSON.parse(localStorage.getItem(recordKey));
+    if(saved && typeof saved.vehicle==='string' && Array.isArray(saved.frames) && saved.frames.length>=2 &&
+       saved.frames.length<=18001 && saved.frames.every((f,i)=>Array.isArray(f) && f.length===7 &&
+         f.every(Number.isFinite) && (i===0?f[0]===0:f[0]>saved.frames[i-1][0])) &&
+       Array.isArray(saved.splits) && saved.splits.length===gates.length+1 &&
+       saved.splits.every((t,i)=>Number.isFinite(t) && t>0 && (!i || t>saved.splits[i-1])) &&
+       saved.splits.at(-1)===saved.frames.at(-1)[0])reference=saved;
+  }catch{}
+  function recordPose(t,x,y,z,rotation){
+    if(frames.length>=18000){frames=frames.filter((_,i)=>i%2===0);interval*=2;}
+    frames.push([t,x,y,z,rotation.x,rotation.y,rotation.z].map(n=>Math.round(n*1000)/1000));
+  }
+  function showSplit(t,finish){
+    const index=splits.length,stamp=Math.round(t*1000)/1000;
+    splits.push(stamp);
+    const delta=reference?stamp-reference.splits[index]:null;
+    const sign=delta===null?'':Math.abs(delta)<.05?' · level':(' · '+Math.abs(delta).toFixed(1)+' s '+(delta<0?'ahead':'behind'));
+    splitText=(finish?'Finish':'Split '+(index+1)+' · '+(index+1)+' km')+' · '+formatTime(stamp)+sign;
+  }
+  function positionGhost(object){
+    if(!reference || !running || finished || elapsed>reference.frames.at(-1)[0]){object.visible=false;return;}
+    const poses=reference.frames;
+    while(cursor<poses.length-2 && poses[cursor+1][0]<=elapsed)cursor++;
+    const a=poses[cursor],b=poses[cursor+1];
+    const t=Math.hypot(b[1]-a[1],b[3]-a[3])>55*(b[0]-a[0])+1?0:T.MathUtils.clamp((elapsed-a[0])/(b[0]-a[0]),0,1);
+    const angle=i=>a[i]+Math.atan2(Math.sin(b[i]-a[i]),Math.cos(b[i]-a[i]))*t;
+    object.visible=true;object.position.set(T.MathUtils.lerp(a[1],b[1],t),T.MathUtils.lerp(a[2],b[2],t),T.MathUtils.lerp(a[3],b[3],t));
+    object.rotation.set(angle(4),angle(5),angle(6),'YXZ');
+  }
   const formatTime=s=>Math.floor(s/60)+':'+(s%60).toFixed(1).padStart(4,'0');
   function reset(){
     previousX=previousZ=undefined;waterClock.value=0;guideTime.value=0;lastPreview=-Infinity;if(preview)preview.hidden=true;crowdClock=0;flashes.count=0;
     for(const fan of spectators){fan.pos.copy(fan.home);fan.stride=fan.phase;fan.crossed=false;fan.travel=0;fan.engaged=false;fan.flashUntil=fan.shotAt=fan.wave=0;fan.yaw=fan.facing;fan.awake=true;}
+    frames=[];splits=[];cursor=0;interval=.12;splitText='';runVehicle='';
     remaining=length;lastCalled=lastHazard=-1;next=10;elapsed=0;running=false;finished=false;}
   reset();
   function spawn(recover=false){
     const i=recover?Math.max(0,next-10):0,p=path[Math.min(i,path.length-1)],dir=tangent(Math.min(i,path.length-1));
     return {x:p.x*10,y:p.z*10,a:Math.atan2(dir.x,-dir.z)};
   }
-  function update(x,z,dt,speed=0,announce=null,event=null,carY=stageHeight(x,z)+1,shutter=null){
+  function update(x,z,dt,speed=0,announce=null,event=null,carY=stageHeight(x,z)+1,shutter=null,vehicle=null,rotation=null){
     waterClock.value+=dt;guideTime.value+=dt;
     updateCrowd(x,carY,z,dt,Math.abs(speed),event,finished?null:shutter);
     const {index,d}=nearest(x,z);
     if(dt>0 && !finished){
-      if(index>=1 && index<=4 && d<6)running=true;
+      if(!running && index>=1 && index<=4 && d<6){
+        running=true;runVehicle=vehicle;
+        if(rotation)recordPose(0,x,carY-1,z,rotation);
+      }
       if(running)elapsed+=dt;
+      if(running && d<6 && Math.abs(next-index)<=12 && index>=gates[splits.length])showSplit(elapsed,false);
       if(running && d<6 && Math.abs(next-index)<4){if(next===path.length-1){
         const end=path[next],dir=tangent(next);
         if((x-end.x)*dir.x+(z-end.z)*dir.z>=0){
@@ -495,6 +536,14 @@ export function createRallyStage(forest){
           if(elapsed<best){best=elapsed;try{localStorage.setItem('driveland.ouninpohja.challengeBest',String(best));}catch{}}
         }
       }else next=Math.min(path.length-1,next+10);}
+      if(running && rotation && (finished || elapsed-frames.at(-1)[0]>=interval))recordPose(elapsed,x,carY-1,z,rotation);
+      if(finished){
+        showSplit(elapsed,true);
+        if(runVehicle && splits.length===gates.length+1 && (!reference || splits.at(-1)<reference.splits.at(-1))){
+          reference={vehicle:runVehicle,splits,frames};
+          try{localStorage.setItem(recordKey,JSON.stringify(reference));}catch{}
+        }
+      }
     }
     if(finished)remaining=0;
     else if(running && index>=0 && d<7 && Math.abs(next-index)<=12)remaining=Math.max(1,length-index*spacing);
@@ -532,5 +581,5 @@ export function createRallyStage(forest){
     const {index,d}=nearest(x,z);
     return d<4.7?surfaceAt(index):{grip:.61,moisture:.32};
   }
-  return {group,nearest,spawn,reset,update,updateMap,collide,roadContact,get remaining(){return remaining;},get finished(){return finished;}};
+  return {group,nearest,spawn,reset,update,updateMap,collide,roadContact,positionGhost,get ghostVehicle(){return reference?.vehicle;},get splitText(){return splitText;},get remaining(){return remaining;},get finished(){return finished;}};
 }

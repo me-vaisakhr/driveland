@@ -30,6 +30,7 @@ const locationPicker=document.querySelector('#destination');
 const album=createRallyPhotos(renderer,scene,()=>setPause(true),()=>setPause(false));
 const photoQueue=[];
 let stage=null,stageActive=false;
+const splitLabel=document.querySelector('#race-split');
 const progressLabel=document.querySelector('#race-progress');
 let rural=false,circuit=null,lap=1,lapArc=0,lastAngle=0;
 const fleet={
@@ -45,6 +46,24 @@ const picker=document.querySelector('#vehicle'),models=new Map();
 try{const saved=localStorage.getItem('shoreline.vehicle');if(Object.hasOwn(fleet,saved))picker.value=saved;}catch{}
 const outlineDriver=createDriverOutline(scene);
 let suv,loaded=false;
+const ghostMaterial=new T.MeshBasicMaterial({color:0x81e7e1,transparent:true,opacity:.23,depthWrite:false});
+let ghost=null,ghostKey='';
+function updateGhost(){
+  const key=stage.ghostVehicle;
+  if(key && key!==ghostKey && Object.hasOwn(fleet,key)){
+    if(ghost)stage.group.remove(ghost);
+    ghost=null;ghostKey=key;
+    if(!models.has(key))models.set(key,createSUV(key));
+    const source=models.get(key);
+    source.ready.then(()=>{
+      if(ghostKey!==key)return;
+      ghost=source.group.clone(true);ghost.name='Personal best ghost';
+      ghost.traverse(node=>{if(node.isMesh){node.material=ghostMaterial;node.castShadow=node.receiveShadow=false;}});
+      ghost.visible=false;stage.group.add(ghost);
+    }).catch(()=>{});
+  }
+  if(ghost)stage.positionGhost(ghost);
+}
 function selectVehicle(){
   const key=picker.value;
   if(!models.has(key))models.set(key,createSUV(key));
@@ -739,7 +758,7 @@ accident.hidden=!crashReason;
 document.querySelector('#incident').textContent=crashReason;
 let routeLabel='Free roam',remaining=null;
 if(stageActive)stage.updateMap(x,z,car.a,dt,started && !paused);
-if(stageActive)routeLabel=stage.update(x,z,started&&!paused?dt:0,(car.vx*Math.sin(car.a)-car.vy*Math.cos(car.a))*.1,sound&&!crashReason?audio?.announce:null,sound?audio?.event:null,suv.group.position.y+1,shot=>photoQueue.push(shot));
+if(stageActive)routeLabel=stage.update(x,z,started&&!paused?dt:0,(car.vx*Math.sin(car.a)-car.vy*Math.cos(car.a))*.1,sound&&!crashReason?audio?.announce:null,sound?audio?.event:null,suv.group.position.y+1,shot=>photoQueue.push(shot),picker.value,suv.group.rotation);
 else if(circuit?.visible){
   const {angle,offset}=circuitPosition(x,z);
   const delta=Math.atan2(Math.sin(angle-lastAngle),Math.cos(angle-lastAngle));
@@ -756,7 +775,10 @@ else if(circuit?.visible){
   if(distance>=7 && distance<90 && Math.abs(x-trailCenter(z))<9 && (ford-z)*Math.cos(car.a)<0)
     routeLabel+=' · Ford '+Math.round(distance)+' m';
 }
-if(stageActive)remaining=stage.remaining;
+if(stageActive){remaining=stage.remaining;updateGhost();}
+const splitText=stageActive && started && !paused?stage.splitText:'';
+if(splitLabel.textContent!==splitText)splitLabel.textContent=splitText;
+splitLabel.hidden=!splitText;
 progressLabel.hidden=!started || paused || remaining===null;
 if(!progressLabel.hidden){
   const distance=remaining>=1000?(remaining/1000).toFixed(2)+' km':Math.ceil(remaining)+' m';
