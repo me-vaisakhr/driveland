@@ -155,13 +155,20 @@ export function createRallyStage(forest){
         const stone=j===0 && random(salt+20)>.58;
         plant(stone?'stone':'grass',x,z,stone?.12+.37*random(salt):1.4,stone?.14:.7+random(salt+j+9),salt+j);
       }
-      if(random(salt+1)>(patch>.7?.23:.81))continue;
-      const dist=16+random(salt+2)**1.4*34,x=p.x-dir.z*side*dist,z=p.z+dir.x*side*dist;
-      if(lakeRadius(x,z)<1.14 || nearest(x,z).d<16)continue;
-      const scale=.85+.72*random(salt+5);
-      plant(random(salt+4)<.48+patch*.25?'pine':'birch',x,z,scale,scale*1.17,salt);
-      const cell=key(x,z),tree={x,z,r:.29*scale,top:stageHeight(x,z)+6*scale,kind:'tree'};
-      if(!obstacles.has(cell))obstacles.set(cell,[]);obstacles.get(cell).push(tree);
+      // Layer woodland behind the verge. The camera-facing bank stays further back.
+      for(let band=0;band<2;band++){
+        const seed=salt+band*371;
+        if(random(seed+1)>(band?.72:(patch>.7?.5:.91)))continue;
+        const backBank=(-dir.z*side*-67+dir.x*side*93)<0;
+        const clearance=backBank?11:17;
+        const dist=clearance+band*15+random(seed+2)*18;
+        const x=p.x-dir.z*side*dist,z=p.z+dir.x*side*dist;
+        if(lakeRadius(x,z)<1.14 || nearest(x,z).d<clearance)continue;
+        const scale=.75+.77*random(seed+5);
+        plant(random(seed+4)<.48+patch*.25?'pine':'birch',x,z,scale,scale*1.17,seed);
+        const cell=key(x,z),tree={x,z,r:.29*scale,top:stageHeight(x,z)+6*scale,kind:'tree'};
+        if(!obstacles.has(cell))obstacles.set(cell,[]);obstacles.get(cell).push(tree);
+      }
     }
   }
   for(const {type,poses} of batches.values())for(const [geometry,material] of types[type]){
@@ -440,13 +447,13 @@ export function createRallyStage(forest){
     pen.beginPath();pen.arc(sx(index-start),sy(coords[index-start]+clearance)-5,6,0,Math.PI*2);pen.fillStyle='#ffcc64';pen.fill();
   }
   const hazardNotes=landmarks.map(f=>({i:f.index,id:f.height>0?8:9})).concat(chicanes.map(m=>({i:Math.round(m/spacing),id:10}))).sort((a,b)=>a.i-b.i);
-  let next,elapsed,running,finished,lastCalled,lastHazard,best=Infinity;
+  let remaining=length,next,elapsed,running,finished,lastCalled,lastHazard,best=Infinity;
   try{best=Number(localStorage.getItem('driveland.ouninpohja.challengeBest'))||Infinity;}catch{}
   const formatTime=s=>Math.floor(s/60)+':'+(s%60).toFixed(1).padStart(4,'0');
   function reset(){
     previousX=previousZ=undefined;waterClock.value=0;guideTime.value=0;lastPreview=-Infinity;if(preview)preview.hidden=true;crowdClock=0;flashes.count=0;
     for(const fan of spectators){fan.pos.copy(fan.home);fan.crossed=false;fan.travel=0;fan.engaged=false;fan.flashUntil=fan.shotAt=fan.wave=0;fan.yaw=fan.facing;fan.awake=true;}
-    lastCalled=lastHazard=-1;next=10;elapsed=0;running=false;finished=false;}
+    remaining=length;lastCalled=lastHazard=-1;next=10;elapsed=0;running=false;finished=false;}
   reset();
   function spawn(recover=false){
     const i=recover?Math.max(0,next-10):0,p=path[Math.min(i,path.length-1)],dir=tangent(Math.min(i,path.length-1));
@@ -467,6 +474,8 @@ export function createRallyStage(forest){
         }
       }else next=Math.min(path.length-1,next+10);}
     }
+    if(finished)remaining=0;
+    else if(running && index>=0 && d<7 && Math.abs(next-index)<=12)remaining=Math.max(1,length-index*spacing);
     elevationPreview(index,carY,speed,elapsed,running && !finished && d<9);
     const clock=formatTime(elapsed);
     if(finished)return 'Flying finish · '+clock+' · Best '+formatTime(best);
@@ -486,7 +495,7 @@ export function createRallyStage(forest){
     const hazard=landmarks.find(f=>f.index>=index && (f.index-index)*spacing<Math.max(45,speed*3));
     const chicane=chicanes.find(m=>index*spacing>=m-Math.max(85,speed*4) && index*spacing<m+29);
     const warning=chicane?'Brake · Chicane · ':hazard?(hazard.height>0?'Crest':'Dip')+' · ':'';
-    return clock+' · '+surfaceAt(index).name+' · '+warning+call+' · '+((length-index*spacing)/1000).toFixed(1)+' km to finish';
+    return clock+' · '+surfaceAt(index).name+' · '+warning+call;
   }
   function collide(body,radius,hit){
     for(let a=-1;a<=1;a++)for(let b=-1;b<=1;b++)for(const tree of obstacles.get(key(body.x+a*45,body.z+b*45))||[]){
@@ -501,5 +510,5 @@ export function createRallyStage(forest){
     const {index,d}=nearest(x,z);
     return d<4.7?surfaceAt(index):{grip:.61,moisture:.32};
   }
-  return {group,nearest,spawn,reset,update,updateMap,collide,roadContact,get finished(){return finished;}};
+  return {group,nearest,spawn,reset,update,updateMap,collide,roadContact,get remaining(){return remaining;},get finished(){return finished;}};
 }

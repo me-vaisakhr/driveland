@@ -7,7 +7,7 @@ import {bonnetSmoke} from './smoke.js';
 import {createBeachAudio} from './audio.js';
 import * as T from './vendor/three.module.js';
 import {shore,step,waterDepth} from './physics.mjs';
-import {createRallyStage,createDirtCircuit,circuitPosition,setTerrainWeather,riverFordZ,inVillage,trailSection,createTrails,setRegion,trailCenter,createWorld,terrainHeight,coast,washDistance,waterSurface} from './world.js';
+import {createRallyStage,createDirtCircuit,circuitRemaining,circuitPosition,setTerrainWeather,riverFordZ,inVillage,trailSection,createTrails,setRegion,trailCenter,createWorld,terrainHeight,coast,washDistance,waterSurface} from './world.js';
 import {furnishBeach} from './scenery.js';
 import {beachObjects} from './wildlife.js';
 import {createSUV} from './suv.js';
@@ -30,6 +30,7 @@ const locationPicker=document.querySelector('#destination');
 const album=createRallyPhotos(renderer,scene,()=>setPause(true),()=>setPause(false));
 const photoQueue=[];
 let stage=null,stageActive=false;
+const progressLabel=document.querySelector('#race-progress');
 let rural=false,circuit=null,lap=1,lapArc=0,lastAngle=0;
 const fleet={
   stagecar:{footprint:[1.27,3.0,3.0,1370],label:"Corolla Stage Rally",description:"Gravel rally sedan · quick turn-in and strong acceleration",power:1.66,turn:1.12,grip:1.10,limit:350,brakes:235,driftGrip:.70,intake:.75},
@@ -736,7 +737,7 @@ displaySpeed.textContent=Math.round(speed*.35);const accident=document.querySele
 if(crashReason && accident.hidden)audio?.event('crash',.85);
 accident.hidden=!crashReason;
 document.querySelector('#incident').textContent=crashReason;
-let routeLabel='Free roam';
+let routeLabel='Free roam',remaining=null;
 if(stageActive)stage.updateMap(x,z,car.a,dt,started && !paused);
 if(stageActive)routeLabel=stage.update(x,z,started&&!paused?dt:0,(car.vx*Math.sin(car.a)-car.vy*Math.cos(car.a))*.1,sound&&!crashReason?audio?.announce:null,sound?audio?.event:null,suv.group.position.y+1,shot=>photoQueue.push(shot));
 else if(circuit?.visible){
@@ -747,12 +748,20 @@ else if(circuit?.visible){
     else lapArc+=delta;
     if(lastAngle<0 && angle>=0 && delta>0){if(lapArc>6.1)lap++;lapArc=0;}
   }
+  remaining=circuitRemaining(lapArc);
   lastAngle=angle;routeLabel='Red Clay Circuit · Lap '+lap;
 }else if(rural){
   routeLabel=trailSection(z);
   const ford=riverFordZ(z),distance=Math.abs(ford-z);
   if(distance>=7 && distance<90 && Math.abs(x-trailCenter(z))<9 && (ford-z)*Math.cos(car.a)<0)
     routeLabel+=' · Ford '+Math.round(distance)+' m';
+}
+if(stageActive)remaining=stage.remaining;
+progressLabel.hidden=!started || paused || remaining===null;
+if(!progressLabel.hidden){
+  const distance=remaining>=1000?(remaining/1000).toFixed(2)+' km':Math.ceil(remaining)+' m';
+  const label=distance+(stageActive?' to stage finish':' to complete lap');
+  if(progressLabel.textContent!==label)progressLabel.textContent=label;
 }
 stateLabel.textContent=crashReason?'Vehicle disabled':airborne?"Airborne":strandedSeconds>0?'Intake submerged · tow in '+Math.ceil(4-strandedSeconds)+'s':time<recoveredUntil?(rural?'Back on the trail':'Back on the beach'):depth>.70?'Wading · intake clear':depth>.02?(rural?'River crossing':'Through the surf'):rural && time<wildlifeNoticeUntil?wildlifeNotice:routeLabel;if(sound && !paused && started){
   const nearest=Math.min(...birds.map(({bird})=>Math.hypot(bird.position.x-x,bird.position.z-z)));

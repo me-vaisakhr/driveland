@@ -237,6 +237,16 @@ function circuitPoint(a,offset=0){
   const r=circuitRadius(a)+offset;
   return [56-r*Math.cos(a),-1.38*r*Math.sin(a)];
 }
+// Arc length around the actual lap, including its tightening radius.
+const lapDistances=[0];
+for(let i=1;i<=240;i++){
+  const [x,z]=circuitPoint(i*Math.PI/120),[px,pz]=circuitPoint((i-1)*Math.PI/120);
+  lapDistances.push(lapDistances[i-1]+Math.hypot(x-px,z-pz));
+}
+export function circuitRemaining(angle){
+  const sample=Math.max(0,Math.min(240,angle/(2*Math.PI)*240)),i=Math.floor(sample);
+  return lapDistances[240]-T.MathUtils.lerp(lapDistances[i],lapDistances[Math.min(240,i+1)],sample-i);
+}
 export function circuitPosition(x,z){
   const angle=Math.atan2(-z/1.38,56-x);
   return {angle,offset:Math.hypot(56-x,z/1.38)-circuitRadius(angle)};
