@@ -737,6 +737,7 @@ if(crashReason && accident.hidden)audio?.event('crash',.85);
 accident.hidden=!crashReason;
 document.querySelector('#incident').textContent=crashReason;
 let routeLabel='Free roam';
+if(stageActive)stage.updateMap(x,z,car.a,dt,started && !paused);
 if(stageActive)routeLabel=stage.update(x,z,started&&!paused?dt:0,(car.vx*Math.sin(car.a)-car.vy*Math.cos(car.a))*.1,sound&&!crashReason?audio?.announce:null,sound?audio?.event:null,suv.group.position.y+1,shot=>photoQueue.push(shot));
 else if(circuit?.visible){
   const {angle,offset}=circuitPosition(x,z);
@@ -886,6 +887,7 @@ function changeLocation(){
   if(key==='circuit' && !circuit){circuit=createDirtCircuit();scene.add(circuit);}
   if(circuit)circuit.visible=key==='circuit';
   audio?.stopCall();
+  document.querySelector('#stage-map').hidden=true;
   document.querySelector('#jump-preview').hidden=true;
   if(stageActive)album.clear();
   stageActive=key==='stage';

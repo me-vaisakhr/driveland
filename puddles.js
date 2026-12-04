@@ -12,9 +12,14 @@ export function createPuddles(scene,terrain,water,trail,coast,isPaved){
         float rim=1.+.09*sin(3.*angle+phase)+.06*cos(5.*angle-phase);
         float edge=fill*rim-length(local);
         if(edge<=0.)discard;
-        float ripple=sin(28.*length(local-vec2(.17,-.3))-clock*6.+phase)*.5+.5;
+        vec2 cell=local*4.3+phase;
+        float seed=fract(sin(dot(floor(cell),vec2(37.1,79.3)))*4358.5);
+        float age=fract(clock*(.65+.42*seed)+seed*19.);
+        vec2 centre=.35+.3*vec2(seed,fract(seed*47.));
+        float radius=length((fract(cell)-centre)*vec2(1.,1.3));
+        float ripple=(1.-smoothstep(.01,.07,abs(radius-age*.32)))*(1.-age)*smoothstep(0.,.18,age);
         vec3 surface=mix(vec3(.055,.058,.044),sky,.38+.14*sin(local.y*3.+phase));
-        surface+=vec3(.075)*pow(ripple,12.)*rain;
+        surface+=vec3(.023)*ripple*rain;
         gl_FragColor=vec4(surface,smoothstep(0.,.065,edge)*(.56+.18*fill));
         #include <colorspace_fragment>
       }`});

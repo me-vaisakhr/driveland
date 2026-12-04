@@ -138,3 +138,6 @@ body:has(#intro[hidden]):has(#paused[hidden]),body:has(#intro[hidden]):has(#paus
 .grade-key b{display:flex;align-items:center;gap:.22rem}
 .grade-key b::before{content:"";width:.6rem;height:.25rem;background:#ffae33;transform:rotate(-25deg)}
 .grade-key b+b::before{background:#42dcfc;transform:rotate(25deg)}
+
+#stage-map{position:fixed;inset:calc(4.7rem + env(safe-area-inset-top)) max(.85rem,env(safe-area-inset-right)) auto auto;width:clamp(72px,14vmin,125px);height:auto;aspect-ratio:1;z-index:2;background:#19332ce0;border:1px solid #ebddb97a;border-radius:50%;pointer-events:none}
+#stage-map[hidden]{display:none}

@@ -83,6 +83,7 @@ export function createRallyStage(forest){
       `);
     };
     mesh.material.customProgramCacheKey=()=>shades?'rally-gravel':'rally-meadow';
+    if(shades){mesh.material.emissive.setHex(0xa19b85);mesh.material.emissiveIntensity=.09;}
     mesh.receiveShadow=true;group.add(mesh);
   }
   const ground=[],gu=[],gi=[],bounds=new T.Box3().setFromPoints(path);
@@ -155,8 +156,8 @@ export function createRallyStage(forest){
         plant(stone?'stone':'grass',x,z,stone?.12+.37*random(salt):1.4,stone?.14:.7+random(salt+j+9),salt+j);
       }
       if(random(salt+1)>(patch>.7?.23:.81))continue;
-      const dist=7+random(salt+2)**1.4*34,x=p.x-dir.z*side*dist,z=p.z+dir.x*side*dist;
-      if(lakeRadius(x,z)<1.14 || nearest(x,z).d<6.4)continue;
+      const dist=16+random(salt+2)**1.4*34,x=p.x-dir.z*side*dist,z=p.z+dir.x*side*dist;
+      if(lakeRadius(x,z)<1.14 || nearest(x,z).d<16)continue;
       const scale=.85+.72*random(salt+5);
       plant(random(salt+4)<.48+patch*.25?'pine':'birch',x,z,scale,scale*1.17,salt);
       const cell=key(x,z),tree={x,z,r:.29*scale,top:stageHeight(x,z)+6*scale,kind:'tree'};
@@ -261,11 +262,21 @@ export function createRallyStage(forest){
     for(const offset of [-8,0,8]){place(7.4,offset);piece(cylinder,0,.58,0,.065,1.16,.065,0x886946);}
     for(let j=0;j<16;j++){place(7.4,j-7.5);piece(box,0,1,0,1.03,.085,.045,j%2?0xf1ece0:0xcb472a);}
   }
+  // Short pale verge posts mark both shoulders through the forest in poor light.
+  for(let i=8;i<path.length-4;i+=9){
+    const p=path[i],dir=tangent(i);
+    for(const side of [-1,1]){
+      const x=p.x-dir.z*5.8*side,z=p.z+dir.x*5.8*side;
+      person.position.set(x,stageHeight(x,z),z);person.rotation.y=0;person.updateMatrix();
+      piece(box,0,.44,0,.13,.88,.13,0xddd9bc);
+      piece(box,0,.75,0,.15,.15,.15,0xe7a340);
+    }
+  }
   const chicanes=[340,1350,3150,5040];
-  for(const entry of chicanes)for(let row=0;row<3;row++){
-    const i=Math.round((entry+row*14)/spacing),p=path[i],dir=tangent(i),side=row%2?1:-1;
-    for(let j=0;j<3;j++){
-      const off=side*(.42+j*1.34),x=p.x-dir.z*off,z=p.z+dir.x*off,y=stageHeight(x,z);
+  for(const entry of chicanes)for(let row=0;row<2;row++){
+    const i=Math.round((entry+row*29)/spacing),p=path[i],dir=tangent(i),side=row%2?1:-1;
+    for(let j=0;j<2;j++){
+      const off=side*(3.35+j*1.35),x=p.x-dir.z*off,z=p.z+dir.x*off,y=stageHeight(x,z);
       person.position.set(x,y,z);person.rotation.y=Math.atan2(dir.x,dir.z);person.updateMatrix();
       piece(cylinder,0,.65,0,.80,1.30,.80,0xb69253);piece(cylinder,0,.83,0,.815,.13,.815,0xc95536);
       const cell=key(x,z);if(!obstacles.has(cell))obstacles.set(cell,[]);
@@ -363,10 +374,47 @@ export function createRallyStage(forest){
   for(const i of [0,path.length-1]){
     const p=path[i],dir=tangent(i),bar=new T.Mesh(new T.BoxGeometry(11,.74,.38),new T.MeshStandardMaterial({color:i?0xd95932:0xf0cc61}));
     bar.rotation.y=Math.atan2(dir.x,dir.z);bar.position.set(p.x,stageHeight(p.x,p.z)+4.9,p.z);group.add(bar);
+    if(globalThis.document){
+      const canvas=document.createElement('canvas');canvas.width=512;canvas.height=96;
+      const ink=canvas.getContext('2d');
+      ink.fillStyle=i?'#702f2a':'#24564c';ink.fillRect(0,0,512,96);
+      ink.fillStyle='#fff4d9';ink.font='bold 68px sans-serif';ink.textAlign='center';
+      ink.fillText(i?'FINISH':'START',256,72);
+      for(let n=0;n<12;n++)for(let j=0;j<2;j++)if((n+j)%2===0){
+        ink.fillRect(n*8,j*48,8,48);ink.fillRect(416+n*8,j*48,8,48);
+      }
+      const texture=new T.CanvasTexture(canvas);texture.colorSpace=T.SRGBColorSpace;
+      const banner=new T.Sprite(new T.SpriteMaterial({map:texture}));
+      banner.position.copy(bar.position);banner.position.y+=.65;banner.scale.set(8.2,1.54,1);group.add(banner);
+    }
     for(const side of [-1,1]){
       const leg=new T.Mesh(new T.BoxGeometry(.24,5,.24),bar.material);
       leg.position.set(p.x-dir.z*5.3*side,bar.position.y-2.5,p.z+dir.x*5.3*side);group.add(leg);
     }
+  }
+  const map=globalThis.document?.querySelector('#stage-map'),ctx=map?.getContext('2d');
+  let mapClock=0;
+  function updateMap(x,z,heading,dt,show){
+    if(!ctx)return;
+    map.hidden=!show;
+    if(!show)return;
+    mapClock-=dt;if(mapClock>0)return;mapClock=.09;
+    const size=map.width,mid=size/2,scale=size/185;
+    // Rotate the local route into the fixed driving camera's screen axes.
+    const angle=Math.atan2(67,93),c=Math.cos(angle),s=Math.sin(angle);
+    ctx.clearRect(0,0,size,size);ctx.save();ctx.translate(mid,mid);
+    ctx.scale(scale,scale);ctx.rotate(-angle);ctx.translate(-x,-z);
+    ctx.beginPath();for(let i=0;i<path.length;i+=2){
+      const p=path[i];if(!i)ctx.moveTo(p.x,p.z);else ctx.lineTo(p.x,p.z);
+    }
+    ctx.lineJoin='round';ctx.lineWidth=5;ctx.strokeStyle='#27443d';ctx.stroke();
+    ctx.lineWidth=2.8;ctx.strokeStyle='#fae7af';ctx.stroke();
+    for(const [label,p] of [['S',path[0]],['F',path.at(-1)]]){
+      ctx.save();ctx.translate(p.x,p.z);ctx.rotate(angle);
+      ctx.fillStyle=label==='S'?'#36785b':'#994c35';ctx.fillRect(-5,-5,10,10);
+      ctx.fillStyle='white';ctx.font='bold 8px sans-serif';ctx.textAlign='center';ctx.fillText(label,0,3);ctx.restore();
+    }
+    ctx.translate(x,z);ctx.rotate(heading);ctx.beginPath();ctx.moveTo(0,-6);ctx.lineTo(4,4);ctx.lineTo(0,2);ctx.lineTo(-4,4);ctx.closePath();ctx.fillStyle='#ffd056';ctx.fill();ctx.lineWidth=1.1;ctx.strokeStyle='#172721';ctx.stroke();ctx.restore();
   }
   const preview=globalThis.document?.querySelector('#jump-preview'),previewCanvas=preview?.querySelector('canvas'),pen=previewCanvas?.getContext('2d');
   let lastPreview=-Infinity;
@@ -453,5 +501,5 @@ export function createRallyStage(forest){
     const {index,d}=nearest(x,z);
     return d<4.7?surfaceAt(index):{grip:.61,moisture:.32};
   }
-  return {group,nearest,spawn,reset,update,collide,roadContact,get finished(){return finished;}};
+  return {group,nearest,spawn,reset,update,updateMap,collide,roadContact,get finished(){return finished;}};
 }
