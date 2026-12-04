@@ -142,6 +142,10 @@ body:has(#intro[hidden]):has(#paused[hidden]),body:has(#intro[hidden]):has(#paus
 #stage-map{position:fixed;inset:calc(4.7rem + env(safe-area-inset-top)) auto auto max(1rem,env(safe-area-inset-left));width:clamp(72px,14vmin,125px);height:auto;aspect-ratio:1;z-index:2;background:#19332ce0;border:1px solid #ebddb97a;border-radius:50%;pointer-events:none}
 #stage-map[hidden]{display:none}
 
-body:has(#stage-map:not([hidden])) #jump-preview{top:calc(5.1rem + env(safe-area-inset-top) + clamp(72px,14vmin,125px))}
+#rally-instruments{position:fixed;right:max(1rem,env(safe-area-inset-right));bottom:calc(4rem + env(safe-area-inset-bottom));z-index:2;display:flex;flex-direction:row-reverse;align-items:end;gap:.5rem;pointer-events:none}
+#rally-instruments :is(#stage-map,#jump-preview){position:static;inset:auto}
+@media(pointer:coarse),(max-width:600px){#rally-instruments{bottom:calc(6.9rem + env(safe-area-inset-bottom))}}
+@media(orientation:portrait) and (pointer:coarse),(orientation:portrait) and (max-width:600px){#rally-instruments{bottom:calc(10.9rem + env(safe-area-inset-bottom));flex-direction:column-reverse;align-items:end}}
+
 body:has(#accident:not([hidden])) :is(#stage-map,#jump-preview){visibility:hidden}
 #race-progress:not([hidden]){display:block;font:600 .8rem/1.4 system-ui;color:#fff3c9;font-variant-numeric:tabular-nums}

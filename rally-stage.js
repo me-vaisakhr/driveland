@@ -254,9 +254,12 @@ export function createRallyStage(forest){
       subject={site:site+1,parts:[],pos:person.position.clone(),h,facing,yaw:facing,photo,phase:random(i+73*j)*6.28,
         wave:0,engaged:false,shotAt:0,flashUntil:0,awake:true};
       subject.home=subject.pos.clone();subject.normal=new T.Vector3(-dir.z*side,0,dir.x*side);
-      subject.runner=j===7 && site%2===1;subject.crossed=false;subject.travel=0;
+      subject.runner=j===7 && site%2===1;subject.crossed=false;subject.travel=0;subject.stride=subject.phase;
+      subject.stroller=(j===4 || j===13);
       spectators.push(subject);joint=0;
-      for(const side of [-1,1]){joint=side*3;piece(cylinder,.115*side,.48,0,.099,.89,.096,0x313739);}joint=0;
+      for(const side of [-1,1]){joint=side*3;piece(cylinder,.115*side,.705,0,.095,.43,.095,0x313739);
+        joint=side*4;piece(cylinder,.115*side,.285,0,.079,.41,.080,0x364147);
+        piece(box,.115*side,.075,.052,.168,.11,.26,0x272e30);}joint=0;
       piece(ball,0,1.19,0,.265,.40,.19,coat);piece(ball,0,1.73,0,.15,.19,.145,skin);
       for(const hand of [-1,1]){
         joint=hand;const shoulder=new T.Vector3(.2*hand,1.41,0),elbow=new T.Vector3(.36*hand,photo?1.30:1.46,.11);
@@ -298,7 +301,7 @@ export function createRallyStage(forest){
   }
   const flashes=new T.InstancedMesh(ball,new T.MeshBasicMaterial({color:0xfff9db,toneMapped:false}),spectators.length);
   flashes.name='Camera flashes';flashes.count=0;flashes.frustumCulled=false;group.add(flashes);
-  const jointMatrix=new T.Matrix4(),localMatrix=new T.Matrix4(),pivot=new T.Vector3(),offset=new T.Vector3();
+  const armSwing=new T.Matrix4(),jointMatrix=new T.Matrix4(),localMatrix=new T.Matrix4(),pivot=new T.Vector3(),offset=new T.Vector3();
   let crowdClock=0,previousX,previousZ;
   function updateCrowd(x,y,z,dt,speed,event,shutter){
     if(dt<=0)return;
@@ -311,12 +314,14 @@ export function createRallyStage(forest){
       const range=Math.hypot(x-oldX,z-oldZ);
       if(fan.runner && !fan.crossed && range>31 && range<65 && speed>2 &&
           (oldX-x)*vx+(oldZ-z)*vz>0)fan.crossed=true;
-      const goal=fan.crossed?-19:0;
+      const strolling=fan.stroller && range<64 && range>29 && Math.sin(crowdClock*.36+fan.phase)>.1;
+      const goal=fan.crossed?-19:strolling?2.5:0;
       const v2=vx*vx+vz*vz;
       const lead=T.MathUtils.clamp(((oldX-x)*vx+(oldZ-z)*vz)/(v2||1),0,1.15);
       const threatened=range<36 && Math.hypot(oldX-x-vx*lead,oldZ-z-vz*lead)<4.6;
       const away=(oldX-x)*fan.normal.x+(oldZ-z)*fan.normal.z>=0?1:-1;
-      const step=threatened?away*dt*9:T.MathUtils.clamp(goal-fan.travel,-dt*5.8,dt*5.8);
+      const pace=fan.crossed && Math.abs(goal-fan.travel)>2?5.3:1.25;
+      const step=threatened?away*dt*8:T.MathUtils.clamp(goal-fan.travel,-dt*pace,dt*pace);
       fan.travel+=step;
       fan.pos.x=fan.home.x+fan.normal.x*fan.travel;fan.pos.z=fan.home.z+fan.normal.z*fan.travel;
       // Keep the person outside the full car footprint even on a late swerve.
@@ -326,7 +331,9 @@ export function createRallyStage(forest){
         const move=away*Math.sqrt(16-across*across)-projection;
         fan.travel+=move;fan.pos.addScaledVector(fan.normal,move);
       }
-      const running=Math.abs(fan.pos.x-oldX)+Math.abs(fan.pos.z-oldZ)>.005;
+      const moved=Math.hypot(fan.pos.x-oldX,fan.pos.z-oldZ),running=moved>.0001;
+      const intensity=running?Math.min(1,moved/dt/5):0;
+      fan.stride+=Math.min(moved,8*dt)*Math.PI/(.46+.68*intensity);
       if(running)fan.pos.y=stageHeight(fan.pos.x,fan.pos.z);
       const dx=x-fan.pos.x,dz=z-fan.pos.z,distance=Math.hypot(dx,dz);
       const watching=distance<37;
@@ -341,10 +348,13 @@ export function createRallyStage(forest){
       }else if(distance>34)fan.engaged=false;
       fan.wave=T.MathUtils.damp(fan.wave,excited?1:0,5,dt);
       person.position.copy(fan.pos);person.rotation.set(0,fan.yaw,0);person.scale.setScalar(fan.h);
-      if(!fan.photo)person.position.y+=fan.wave*.075*(1+Math.sin(crowdClock*7+fan.phase));
+      if(running){
+        person.rotateX(.055+.12*intensity);
+        person.position.y+=Math.abs(Math.cos(fan.stride))*(.035+.043*intensity);
+      }else if(!fan.photo)person.position.y+=fan.wave*.075*(1+Math.sin(crowdClock*7+fan.phase));
       person.updateMatrix();
       const aim=watching?T.MathUtils.clamp(Math.atan2(fan.pos.y+1.63*fan.h-y,Math.max(1,distance)),-.55,.65):0;
-      if(fan.photo && excited && Math.abs(delta)<.12 && crowdClock>=fan.shotAt){
+      if(fan.photo && !running && excited && Math.abs(delta)<.12 && crowdClock>=fan.shotAt){
         fan.flashUntil=crowdClock+.11;fan.shotAt=crowdClock+1.6+.19*fan.phase;
         event?.('shutter',.55,distance);
         const reach=(.07+.60*Math.cos(aim))*fan.h;
@@ -355,12 +365,24 @@ export function createRallyStage(forest){
       for(const part of fan.parts){
         localMatrix.copy(part.local);
         if(part.joint){
-          if(Math.abs(part.joint)===3){pivot.set(part.joint/3*.115,.91,0);jointMatrix.makeRotationX(running?Math.sin(crowdClock*13+fan.phase)*part.joint*.22:0);}
-          else if(fan.photo){pivot.set(0,1.64,.07);jointMatrix.makeRotationX(aim);}
+          if(Math.abs(part.joint)>=3){
+            const side=Math.sign(part.joint),cycle=fan.stride+(side<0?Math.PI:0);
+            if(Math.abs(part.joint)===4 && running){
+              pivot.set(side*.115,.49,0);
+              jointMatrix.makeRotationX((.12+Math.max(0,-Math.cos(cycle)))*(.4+.79*intensity));
+              offset.copy(pivot).applyMatrix4(jointMatrix);
+              jointMatrix.setPosition(offset.subVectors(pivot,offset));localMatrix.premultiply(jointMatrix);
+            }
+            pivot.set(side*.115,.92,0);jointMatrix.makeRotationX(running?-Math.sin(cycle)*(.42+.49*intensity):0);
+          }
+          else if(fan.photo){pivot.set(0,1.64,.07);jointMatrix.makeRotationX(running?.43:aim);}
           else{
             const side=part.joint;pivot.set(.2*side,1.41,0);
             const swing=fan.wave*.39*Math.sin(crowdClock*6+fan.phase+side);
-            jointMatrix.makeRotationZ(side*(-1.15*(1-fan.wave)+swing));
+            jointMatrix.makeRotationZ(side*(running?-1.92:-1.15*(1-fan.wave)+swing));
+            if(running){
+              jointMatrix.premultiply(armSwing.makeRotationX(side*Math.sin(fan.stride)*(.27+.46*intensity)));
+            }
           }
           offset.copy(pivot).applyMatrix4(jointMatrix);
           jointMatrix.setPosition(offset.subVectors(pivot,offset));
@@ -452,7 +474,7 @@ export function createRallyStage(forest){
   const formatTime=s=>Math.floor(s/60)+':'+(s%60).toFixed(1).padStart(4,'0');
   function reset(){
     previousX=previousZ=undefined;waterClock.value=0;guideTime.value=0;lastPreview=-Infinity;if(preview)preview.hidden=true;crowdClock=0;flashes.count=0;
-    for(const fan of spectators){fan.pos.copy(fan.home);fan.crossed=false;fan.travel=0;fan.engaged=false;fan.flashUntil=fan.shotAt=fan.wave=0;fan.yaw=fan.facing;fan.awake=true;}
+    for(const fan of spectators){fan.pos.copy(fan.home);fan.stride=fan.phase;fan.crossed=false;fan.travel=0;fan.engaged=false;fan.flashUntil=fan.shotAt=fan.wave=0;fan.yaw=fan.facing;fan.awake=true;}
     remaining=length;lastCalled=lastHazard=-1;next=10;elapsed=0;running=false;finished=false;}
   reset();
   function spawn(recover=false){
